@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-04
+
 ### Added
 
 - 根据终端背景自动切换深色/浅色主题；终端不响应时保持深色。浅色主题重映射标题、正文、边框、状态色、搜索高亮与弹窗遮罩，渐隐改为向白混合并保留色相。
@@ -226,6 +228,8 @@
 - 配置：`$XDG_CONFIG_HOME/with-linux/config.json`（默认 `~/.config/with-linux/config.json`），`apiKey` 字段
 - 交付：单一可执行文件，全静态交叉编译 `linux/amd64` ＋ `linux/arm64`
 
+[0.5.5]: https://github.com/Lifeni/with-linux/releases/tag/v0.5.5
+[0.5.4]: https://github.com/Lifeni/with-linux/releases/tag/v0.5.4
 [0.5.3]: https://github.com/Lifeni/with-linux/releases/tag/v0.5.3
 [0.5.2]: https://github.com/Lifeni/with-linux/releases/tag/v0.5.2
 [0.5.1]: https://github.com/Lifeni/with-linux/releases/tag/v0.5.1
