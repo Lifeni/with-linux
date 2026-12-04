@@ -1446,3 +1446,19 @@ ok  	with-linux/internal/app	0.093s
 - `/usr/bin/wl` 与 `dist/pkg/wl-linux-arm64` SHA-256 同为 `a030be74c82d157e6c6557eb01747c809bb22f209bd4f6d7f0d85e9eb3d0e831`；deb SHA-256 为 `238ad94f3a64ae684ad6867c04a50c8c40f711412b96237f8f1235c6256a5e9f`；工作区与包内 README SHA-256 同为 `2488fdc2831653eaaab77e02fa18e36439c706bbf4314ac76688db12d05939d1`。
 - 160×40 已安装版本 tmux 实拍：Docker 首行 `容器 / CPU / 内存 / 状态`，末行 `CPU … 9%  内存 … 2.0G`；Caddy 首行 `  域名 │   上游` 的列名起点与数据行 `· you.pi`、`● :6185` 的正文起点一致，末行 `域名 4  路由 8  上游 4/4  请求 0`；全屏无「最忙」「文件」或 Caddyfile 路径。100×30 实拍摘要为 `Docker · ● 4/4 运行 · CPU 9% · 内存 2.0G`，同样无「最忙」；两个会话发送 `q` 后均正常退出，临时 `XDG_CONFIG_HOME` 未触碰真实配置。
 - `go test -race` 仍受本机 RK3588 39 位用户地址空间限制，继续由 GitHub Actions 的 amd64 runner 覆盖。
+
+## 2026-12-04 · v0.5.5 正式发版
+
+### 版本与提交
+
+- 功能提交：`80fbc74 feat: 对比同类 TUI 并优化交互与服务卡`。
+- 发布提交：`1b22795 release: v0.5.5`；tag `v0.5.5`；`VERSION` 与 `web/version.txt` 均为 `0.5.5`。
+
+### 验证
+
+- `go test -count=1 ./...`：全部测试包通过；`gofmt -l .`、`go mod tidy -diff`、`go vet ./...`、`git diff --check` 均无输出。
+- `CGO_ENABLED=0` 的 `linux/amd64`、`linux/arm64` 构建通过，均为静态链接；本地包 `dist/with-linux_0.5.5_arm64.deb` SHA-256 为 `74368bf2a4d2612636fdc9331ead12806810399ae022cf9b3f0c1b32a4369508`，安装后 `wl --version` → `wl 0.5.5`。
+- GitHub Actions：CI run `47363670383` → `completed / success`；Release run `47363732902` → `completed / success`。
+- Release `v0.5.5` → https://github.com/Lifeni/with-linux/releases/tag/v0.5.5，7 个产物已生成；官方 `with-linux_0.5.5_arm64.deb` 通过 `checksums.txt` 校验，SHA-256 为 `4b6a3812f6323c317fd1c137d59a0bc529e63c95cf3be71289e6b9fbfd16a706`。
+- 官方 ARM64 deb 覆盖安装后：`dpkg-query` → `0.5.5 arm64 install ok installed`，`wl --version` → `wl 0.5.5`，`dpkg -V with-linux` 无差异；`/usr/bin/wl` SHA-256 为 `99e9725578bd613b42b41df26c43dda09f166c7e99d15e833c5804ac694d6050`。
+- 官方包 160×40 tmux 冒烟：Docker/Caddy 正常渲染，Caddy 列头与数据起点一致，旧「最忙」「文件」与 Caddyfile 路径均不出现；发送 `q` 后会话退出，临时 `XDG_CONFIG_HOME` 未触碰真实配置。
