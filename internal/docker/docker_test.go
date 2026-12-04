@@ -87,6 +87,60 @@ func TestCollectorStatsAndCPU(t *testing.T) {
 	}
 }
 
+func TestCollectorStatsConcurrencyLimit(t *testing.T) {
+	const containers = 24
+	var inFlight, peak, calls atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/version", fakeVersion)
+	mux.HandleFunc("/v1.56/containers/json", func(w http.ResponseWriter, _ *http.Request) {
+		var b strings.Builder
+		b.WriteString("[")
+		for i := 0; i < containers; i++ {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			fmt.Fprintf(&b, `{"Id":"c%02d","Names":["/c%02d"],"State":"running"}`, i, i)
+		}
+		b.WriteString("]")
+		_, _ = w.Write([]byte(b.String()))
+	})
+	mux.HandleFunc("/v1.56/containers/", func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/stats") {
+			http.NotFound(w, r)
+			return
+		}
+		calls.Add(1)
+		cur := inFlight.Add(1)
+		defer inFlight.Add(-1)
+		for {
+			old := peak.Load()
+			if cur <= old || peak.CompareAndSwap(old, cur) {
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+		_, _ = w.Write([]byte(`{
+			"cpu_stats":{"cpu_usage":{"total_usage":1},"system_cpu_usage":0},
+			"memory_stats":{"usage":0,"limit":0}
+		}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	snap := NewCollectorWithClient(newClientWithBase(srv.URL, srv.Client())).Refresh(context.Background())
+	if snap.Err != nil {
+		t.Fatal(snap.Err)
+	}
+	if got := calls.Load(); got != containers {
+		t.Fatalf("统计请求 = %d, want %d", got, containers)
+	}
+	if got := peak.Load(); got > StatsConcurrency {
+		t.Fatalf("统计并发峰值 = %d, want <= %d", got, StatsConcurrency)
+	} else if got < 2 {
+		t.Fatalf("统计并发峰值 = %d, worker pool 没有并发执行", got)
+	}
+}
+
 func TestActions(t *testing.T) {
 	var got []string
 	var mu sync.Mutex

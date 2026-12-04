@@ -13,6 +13,7 @@ import (
 	"github.com/Lifeni/with-linux/internal/chart"
 	"github.com/Lifeni/with-linux/internal/config"
 	"github.com/Lifeni/with-linux/internal/meta"
+	"github.com/Lifeni/with-linux/internal/theme"
 )
 
 // SavedMsg 在配置写回成功后由 Update 产出；框架收到后转成对应用量页的刷新。
@@ -140,6 +141,22 @@ var (
 			BorderForeground(lipgloss.Color("240")).
 			Padding(1, 4)
 )
+
+// SetDark 按明暗主题重建设置弹窗样式。
+func SetDark(dark bool) {
+	theme.SetDark(dark)
+	p := theme.Current()
+	stTitle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(p.Title))
+	stLabel = lipgloss.NewStyle().Foreground(lipgloss.Color(p.Host))
+	stValue = lipgloss.NewStyle().Foreground(lipgloss.Color(p.Value))
+	stDim = lipgloss.NewStyle().Foreground(lipgloss.Color(p.Border))
+	stSelect = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(p.ButtonFg)).Background(lipgloss.Color(p.ButtonBg))
+	stSection = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(p.Title))
+	stBox = lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(lipgloss.Color(p.Border)).
+		Padding(1, 4)
+}
 
 // Model 是设置页状态。
 type Model struct {

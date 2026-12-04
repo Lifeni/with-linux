@@ -156,3 +156,22 @@ func TestCountdown(t *testing.T) {
 		}
 	}
 }
+
+func TestScrollRange(t *testing.T) {
+	cases := []struct {
+		start, visible, total int
+		want                  string
+	}{
+		{0, 0, 0, "0/0"},
+		{0, 4, 4, "全部"},
+		{0, 22, 63, "1–22/63"},
+		{41, 22, 63, "42–63/63"},
+		{2, 1, 200, "3/200"},
+		{999, 10, 20, "11–20/20"},
+	}
+	for _, c := range cases {
+		if got := ScrollRange(c.start, c.visible, c.total); got != c.want {
+			t.Errorf("ScrollRange(%d,%d,%d) = %q, want %q", c.start, c.visible, c.total, got, c.want)
+		}
+	}
+}

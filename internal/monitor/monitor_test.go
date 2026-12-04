@@ -8,7 +8,9 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"github.com/Lifeni/with-linux/internal/caddy"
 	"github.com/Lifeni/with-linux/internal/cmdusage"
+	"github.com/Lifeni/with-linux/internal/docker"
 	"github.com/Lifeni/with-linux/internal/sysstat"
 	"github.com/Lifeni/with-linux/internal/usage"
 )
@@ -71,6 +73,8 @@ func testModel(t *testing.T, showOC, showCC bool) Model {
 		showCC:    showCC,
 		now:       testNow(),
 	}
+	m.usage = m.usage.SetEnabled(showOC)
+	m.cmdUsage = m.cmdUsage.SetEnabled(showCC)
 	m.sample = testSample()
 	for i := 0; i < 30; i++ {
 		m.hist.push(m.sample)
@@ -294,7 +298,7 @@ func TestEverySystemPanelCombinationKeepsLayoutValid(t *testing.T) {
 }
 
 func TestUpdateTickSamplesAndRearms(t *testing.T) {
-	m := testModel(t, false, false)
+	m := testModel(t, true, false)
 	m.collector.Root = t.TempDir() // 别真读 /proc，只验证 tick 的行为
 	m.sampleErr = nil
 
@@ -318,6 +322,57 @@ func TestRefreshReturnsCommand(t *testing.T) {
 	}
 	if _, cmd := m.Refresh(true); cmd == nil {
 		t.Error("刷新 Command Code 没有返回取数命令")
+	}
+}
+
+func TestHiddenPanelsPausePolling(t *testing.T) {
+	m := testModel(t, false, false)
+	m.docker = docker.NewCollector()
+	m.caddy = caddy.NewClient()
+	vis := m.PanelVisibility()
+	vis.Docker = false
+	vis.Caddy = false
+	m = m.SetPanelVisibility(vis)
+	if m.usage.Enabled() || m.cmdUsage.Enabled() {
+		t.Fatal("隐藏的 AI 面板仍在轮询")
+	}
+	if m.dockerWanted() || m.caddyWanted() {
+		t.Fatal("隐藏的 Docker/Caddy 面板仍被标记为需要轮询")
+	}
+	if _, cmd := m.RefreshDockerNow(); cmd != nil {
+		t.Fatal("隐藏 Docker 卡时立即刷新仍发起了请求")
+	}
+	if _, cmd := m.RefreshCaddyNow(); cmd != nil {
+		t.Fatal("隐藏 Caddy 卡时立即刷新仍发起了请求")
+	}
+	if _, cmd := m.Refresh(false); cmd != nil {
+		t.Fatal("隐藏 OpenCode 面板时刷新仍发起了请求")
+	}
+
+	m = m.SetDockerDemand(true).SetCaddyDemand(true)
+	if !m.dockerWanted() || !m.caddyWanted() {
+		t.Fatal("弹窗打开后没有恢复 Docker/Caddy 轮询需求")
+	}
+	if _, cmd := m.RefreshDockerNow(); cmd == nil {
+		t.Fatal("弹窗打开后刷新 Docker 没有发起请求")
+	}
+	if _, cmd := m.RefreshCaddyNow(); cmd == nil {
+		t.Fatal("弹窗打开后刷新 Caddy 没有发起请求")
+	}
+
+	vis = m.PanelVisibility()
+	vis.OpenCode = true
+	m = m.SetPanelVisibility(vis)
+	if !m.usage.Enabled() {
+		t.Fatal("重新显示 OpenCode 后没有恢复轮询")
+	}
+	if _, cmd := m.Refresh(false); cmd == nil {
+		t.Fatal("重新显示 OpenCode 后立即刷新没有发起请求")
+	}
+	vis.OpenCode = false
+	m = m.SetPanelVisibility(vis)
+	if m.usage.Enabled() {
+		t.Fatal("再次隐藏 OpenCode 后轮询没有暂停")
 	}
 }
 

@@ -78,6 +78,33 @@ func TestTickStartsOverdueFetch(t *testing.T) {
 	}
 }
 
+func TestDisabledModelPausesRequestsAndResumes(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	m := New()
+	m = m.SetEnabled(false)
+	if m.Enabled() {
+		t.Fatal("SetEnabled(false) 后仍标记为启用")
+	}
+	if cmd := m.Init(); cmd != nil {
+		t.Fatal("禁用后 Init 仍返回取数命令")
+	}
+	if _, cmd := m.Update(RefreshMsg{}); cmd != nil {
+		t.Fatal("禁用后手动刷新仍发起取数")
+	}
+	if _, cmd := m.Tick(time.Now().Add(time.Hour)); cmd != nil {
+		t.Fatal("禁用后到期 tick 仍发起取数")
+	}
+
+	m = m.SetEnabled(true)
+	nm, cmd := m.Update(RefreshMsg{})
+	if !nm.Enabled() || !nm.fetching || cmd == nil {
+		t.Fatal("重新启用后没有立即恢复取数")
+	}
+	if nm.cancel != nil {
+		defer nm.cancel()
+	}
+}
+
 func TestFailedFetchShowsCountdownAndRetriesOnTick(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 

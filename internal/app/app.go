@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -24,6 +26,7 @@ import (
 	"github.com/Lifeni/with-linux/internal/monitor"
 	"github.com/Lifeni/with-linux/internal/overlay"
 	"github.com/Lifeni/with-linux/internal/settings"
+	"github.com/Lifeni/with-linux/internal/theme"
 )
 
 const title = "With Linux"
@@ -36,6 +39,7 @@ const (
 	modalSettings
 	modalDocker
 	modalCaddy
+	modalHelp
 )
 
 type dockerModalMode int
@@ -52,6 +56,15 @@ const (
 	caddyConfig
 )
 
+type dockerSortKey int
+
+const (
+	dockerSortState dockerSortKey = iota
+	dockerSortName
+	dockerSortCPU
+	dockerSortMem
+)
+
 // Model 是 TUI 框架的状态。
 type Model struct {
 	modal       modalKind
@@ -60,6 +73,7 @@ type Model struct {
 	height      int
 	scroll      int
 	hostname    string
+	dark        bool
 
 	monitor  monitor.Model
 	settings settings.Model
@@ -67,14 +81,24 @@ type Model struct {
 	// Docker 弹窗内部状态。
 	dockerMode        dockerModalMode
 	dockerSel         int
-	dockerLogScroll   int // -1 表示跟随末尾
 	dockerFilter      string
 	dockerFilterDraft string
 	dockerFiltering   bool
+	dockerSort        dockerSortKey
+	dockerSortDesc    bool
+
+	dockerLogScroll      int // -1 表示跟随末尾
+	dockerLogFilter      string
+	dockerLogFilterDraft string
+	dockerLogFiltering   bool
 
 	// Caddy 弹窗内部状态。
 	caddyMode         caddyModalMode
 	caddyConfigScroll int
+	caddySearching    bool
+	caddySearchDraft  string
+	caddySearch       string
+	caddySearchHit    int
 
 	dividerDrag     monitor.DragHandle
 	dragging        bool
@@ -100,6 +124,26 @@ var (
 	styleSel   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("230")).Background(lipgloss.Color("68"))
 )
 
+// applyTheme 重建本包与各渲染包的样式。调用前先切换共享色板。
+func applyTheme(dark bool) {
+	theme.SetDark(dark)
+	chart.SetDark(dark)
+	monitor.SetDark(dark)
+	settings.SetDark(dark)
+	p := theme.Current()
+	styleTitle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(p.Title))
+	styleBtn = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(p.ButtonFg)).Background(lipgloss.Color(p.ButtonBg))
+	styleHost = lipgloss.NewStyle().Foreground(lipgloss.Color(p.Host))
+	styleTemp = lipgloss.NewStyle().Foreground(lipgloss.Color(p.Amber))
+	styleClock = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(p.Value))
+	styleInfo = lipgloss.NewStyle().Foreground(lipgloss.Color(p.Dim))
+	styleWarn = lipgloss.NewStyle().Foreground(lipgloss.Color(p.Amber))
+	styleErr = lipgloss.NewStyle().Foreground(lipgloss.Color(p.Red))
+	styleOK = lipgloss.NewStyle().Foreground(lipgloss.Color(p.Green))
+	styleSel = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(p.ButtonFg)).Background(lipgloss.Color(p.ButtonBg))
+	styleAction = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(p.ButtonFg)).Background(lipgloss.Color(p.ButtonBg))
+}
+
 // New 返回框架模型。两个用量面板的可见性由设置弹窗的开关 ＋ key 决定（A7）。
 func New(info meta.Info) Model { return NewWithServices(info, monitor.Services{}) }
 
@@ -113,6 +157,7 @@ func NewWithServices(info meta.Info, svc monitor.Services) Model {
 	}
 	m := Model{
 		modal: modalNone,
+		dark:  true,
 		// 尺寸未知时**不要**假装 80×24：先画一帧错误尺寸的界面，等真实 WindowSizeMsg
 		// 到达后 Bubble Tea 只补差异格子，终端上会残留旧布局的边框（pty 冒烟时实测到过）。
 		hostname: hostname,
@@ -137,8 +182,10 @@ func monitorVisibility(p settings.Panels) monitor.Visibility {
 	}
 }
 
-// Init 启动系统状态页的采样 tick 与两个提供商的轮询。
-func (m Model) Init() tea.Cmd { return m.monitor.Init() }
+// Init 启动采样/轮询，并查询终端背景色以选择明暗主题。
+func (m Model) Init() tea.Cmd {
+	return tea.Batch(m.monitor.Init(), tea.RequestBackgroundColor)
+}
 
 // viewHeight 是中间内容区的行数（总高减去标题行；底部状态栏已移除）。
 func (m Model) viewHeight() int {
@@ -224,9 +271,36 @@ func (m Model) modalContent() []string {
 		return m.dockerModalLines()
 	case modalCaddy:
 		return m.caddyModalLines()
+	case modalHelp:
+		return m.helpModalLines()
 	default:
 		return nil
 	}
+}
+
+func (m Model) helpModalLines() []string {
+	width := min(m.modalMaxWidth(), 70)
+	innerW := max(width-4, 1)
+	line := func(s string) string { return chart.ClampTo(s, innerW) }
+	body := []string{
+		chart.Title.Render("主页面"),
+		line("鼠标：点标题放大；拖共享边框调宽高；点 Docker/Caddy 卡打开弹窗"),
+		line("键盘：q/Ctrl+C 退出 · Esc 关弹窗 · s/d/c 开弹窗 · r 刷新 · ? 帮助"),
+		line("方向 / PgUp / PgDn / Home / End 滚动；放大态 Esc 返回布局"),
+		"",
+		chart.Title.Render("Docker"),
+		line("[过滤] 名称子串；[名称]/[CPU]/[内存]/[状态] 排序，重复点切换升降序"),
+		line("列表与日志显示可见范围；日志过滤后点 [应用]"),
+		"",
+		chart.Title.Render("Caddy"),
+		line("只读；[搜索] 后 [应用]，[上一个]/[下一个] 循环跳转并高亮"),
+		"",
+		chart.Dim.Render(line("自动主题；隐藏面板暂停轮询，打开弹窗立即刷新")),
+		"",
+		chart.Dim.Render(strings.Repeat("─", innerW)),
+		buttonLine(innerW, nil, []string{"[关闭]"}),
+	}
+	return m.modalFrame("帮助", "? 打开", body, width)
 }
 
 func (m Model) maxModalScroll() int {
@@ -440,26 +514,54 @@ func (m Model) dockerListBody(limit int) []string {
 		{label: "内存", value: chart.Bytes(float64(s.MemUsage))},
 	}, m.dockerModalWidth()-4, chart.Dim)
 	body = append(body, summary)
-	if len(s.Containers) == 0 {
-		w := m.dockerModalWidth() - 4
-		body = append(body, chart.Dim.Render("没有容器"), "", chart.Dim.Render(strings.Repeat("─", w)),
-			buttonLine(w, []string{"[刷新]"}, []string{"[关闭]"}))
-		return body
-	}
-
 	innerW := m.dockerModalWidth() - 4
+	containers := m.dockerContainers()
 	nameW := max(innerW-27, 8)
 	header := "    " + padCell("容器", nameW) + " " + padRight("CPU", 5) + " " +
 		padRight("内存", 8) + " " + padRight("状态", 7)
-	body = append(body, chart.Dim.Render(chart.ClampTo(header, innerW)))
+	if m.dockerFiltering {
+		draft := "过滤：" + m.dockerFilterDraft + "█"
+		body = append(body, chart.Dim.Render(chart.ClampTo(draft, innerW)),
+			chart.Dim.Render(chart.ClampTo(header, innerW)))
+		rows := max(limit-5, 1)
+		if len(containers) == 0 {
+			body = append(body, chart.Dim.Render("暂无匹配容器"))
+		} else {
+			for i := 0; i < len(containers) && i < rows; i++ {
+				body = append(body, m.dockerRow(containers[i], i == 0, innerW, nameW))
+			}
+		}
+		body = append(body, chart.Dim.Render(strings.Repeat("─", innerW)),
+			buttonLine(innerW, []string{"[应用]"}, []string{"[取消]"}))
+		if len(body) > limit {
+			body = body[:limit]
+		}
+		return body
+	}
 
-	sel := clamp(m.dockerSel, 0, len(s.Containers)-1)
+	if len(containers) == 0 {
+		controls, _ := m.dockerListControls(innerW, 0, 0, 0)
+		body = append(body, controls, chart.Dim.Render(chart.ClampTo(header, innerW)))
+		if s.Total == 0 {
+			body = append(body, chart.Dim.Render("没有容器"))
+		} else {
+			body = append(body, chart.Dim.Render("暂无匹配容器"))
+		}
+		body = append(body, "", chart.Dim.Render(strings.Repeat("─", innerW)),
+			buttonLine(innerW, []string{"[刷新]"}, []string{"[关闭]"}))
+		if len(body) > limit {
+			body = body[:limit]
+		}
+		return body
+	}
+
+	sel := clamp(m.dockerSel, 0, len(containers)-1)
 	feedback := ""
 	if text, style := m.dockerActionFeedback(); text != "" {
 		feedback = style.Render(chart.ClampTo(text, innerW))
 	}
-	detail := m.dockerDetailLines(s.Containers[sel], innerW)
-	fixed := 2 /*summary+header*/ + 1 /*blank*/ + len(detail) + 2 /*separator+footer*/
+	detail := m.dockerDetailLines(containers[sel], innerW)
+	fixed := 3 /*summary+controls+header*/ + 1 /*blank*/ + len(detail) + 2 /*separator+footer*/
 	if feedback != "" {
 		fixed++
 	}
@@ -467,10 +569,12 @@ func (m Model) dockerListBody(limit int) []string {
 	if rows < 1 {
 		rows = 1
 	}
-	start := clamp(sel-rows/2, 0, max(len(s.Containers)-rows, 0))
-	end := min(start+rows, len(s.Containers))
+	start := clamp(sel-rows/2, 0, max(len(containers)-rows, 0))
+	end := min(start+rows, len(containers))
+	controls, _ := m.dockerListControls(innerW, start, end-start, len(containers))
+	body = append(body, controls, chart.Dim.Render(chart.ClampTo(header, innerW)))
 	for i := start; i < end; i++ {
-		body = append(body, m.dockerRow(s.Containers[i], i == sel, innerW, nameW))
+		body = append(body, m.dockerRow(containers[i], i == sel, innerW, nameW))
 	}
 	body = append(body, "")
 	body = append(body, detail...)
@@ -510,6 +614,50 @@ func (m Model) dockerRow(c docker.Container, selected bool, innerW, nameW int) s
 		padRight(cpu, 5) + " " + chart.Dim.Render(padRight(mem, 8)) + " " +
 		stateStyle.Render(padRight(c.ShortState(), 7))
 	return chart.ClampTo(line, innerW)
+}
+
+// dockerListControls 渲染过滤/排序按钮与当前可见范围；按钮标签保持稳定，便于鼠标命中。
+func (m Model) dockerListControls(innerW, start, visible, total int) (string, int) {
+	left := styleAction.Render("[过滤]") + "  排序 " +
+		strings.Join([]string{
+			m.dockerSortButton(dockerSortName),
+			m.dockerSortButton(dockerSortCPU),
+			m.dockerSortButton(dockerSortMem),
+			m.dockerSortButton(dockerSortState),
+		}, " ")
+	rangeText := chart.ScrollRange(start, visible, total)
+	if m.dockerFilter != "" {
+		rangeText = "过滤 " + m.dockerFilter + " · " + rangeText
+	}
+	if total > 0 && m.monitor.DockerSnapshot().Total > total {
+		rangeText += fmt.Sprintf(" · 总 %d", m.monitor.DockerSnapshot().Total)
+	}
+	maxRight := max(innerW-lipgloss.Width(left)-1, 1)
+	right := runewidth.Truncate(rangeText, maxRight, "…")
+	right = chart.Dim.Render(right)
+	gap := max(innerW-lipgloss.Width(left)-lipgloss.Width(right), 1)
+	return chart.ClampTo(left+strings.Repeat(" ", gap)+right, innerW), lipgloss.Width(left)
+}
+
+func (m Model) dockerSortButton(key dockerSortKey) string {
+	label := "名称"
+	switch key {
+	case dockerSortCPU:
+		label = "CPU"
+	case dockerSortMem:
+		label = "内存"
+	case dockerSortState:
+		label = "状态"
+	}
+	arrow := ""
+	if m.dockerSort == key {
+		if m.dockerSortDesc {
+			arrow = "↓"
+		} else {
+			arrow = "↑"
+		}
+	}
+	return styleAction.Render("[" + label + arrow + "]")
 }
 
 func dockerState(c docker.Container) (dot string, style lipgloss.Style) {
@@ -608,10 +756,10 @@ func shortErrorText(err error) string {
 func (m Model) dockerLogFilteredLines() []string {
 	state := m.monitor.DockerLogsState()
 	lines := state.Logs.Lines
-	if m.dockerFilter == "" {
+	if m.dockerLogFilter == "" {
 		return lines
 	}
-	filter := strings.ToLower(m.dockerFilter)
+	filter := strings.ToLower(m.dockerLogFilter)
 	out := make([]string, 0, len(lines))
 	for _, line := range lines {
 		if strings.Contains(strings.ToLower(line), filter) {
@@ -642,33 +790,36 @@ func (m Model) dockerLogsBody(limit int) []string {
 	if state.Logs.Truncated {
 		header += " · 已截断"
 	}
+	rows := dockerLogRows(limit)
+	filtered := m.dockerLogFilteredLines()
+	start := m.dockerLogEffectiveScroll()
+	if len(filtered) > 0 {
+		header += " · " + chart.ScrollRange(start, min(rows, len(filtered)-start), len(filtered))
+	}
 	filterLine := "过滤：点 [过滤] 输入"
-	if m.dockerFiltering {
-		filterLine = "过滤：" + m.dockerFilterDraft + "█"
-	} else if m.dockerFilter != "" {
-		filterLine = "过滤：" + m.dockerFilter + fmt.Sprintf(" · %d 行", len(m.dockerLogFilteredLines()))
+	if m.dockerLogFiltering {
+		filterLine = "过滤：" + m.dockerLogFilterDraft + "█"
+	} else if m.dockerLogFilter != "" {
+		filterLine = "过滤：" + m.dockerLogFilter + fmt.Sprintf(" · %d 行", len(m.dockerLogFilteredLines()))
 	}
 	body := []string{
 		chart.Text.Render(chart.ClampTo(header, innerW)),
 		chart.Dim.Render(chart.ClampTo(filterLine, innerW)),
 	}
-	rows := max(limit-4, 1)
 	if state.Loading {
 		body = append(body, chart.Dim.Render("读取中…"))
 	} else if state.Err != nil {
 		body = append(body, chart.Red.Render(chart.ClampTo("读取失败："+shortErrorText(state.Err), innerW)))
 	} else {
-		lines := m.dockerLogFilteredLines()
-		if len(lines) == 0 {
+		if len(filtered) == 0 {
 			body = append(body, chart.Dim.Render("（无日志）"))
 		} else {
-			start := m.dockerLogEffectiveScroll()
-			for i := start; i < len(lines) && i < start+rows; i++ {
-				body = append(body, chart.FadeText(lines[i], innerW))
+			for i := start; i < len(filtered) && i < start+rows; i++ {
+				body = append(body, chart.FadeText(filtered[i], innerW))
 			}
 		}
 	}
-	if m.dockerFiltering {
+	if m.dockerLogFiltering {
 		body = append(body, chart.Dim.Render(strings.Repeat("─", innerW)),
 			buttonLine(innerW, []string{"[应用]"}, []string{"[取消]"}))
 	} else {
@@ -773,6 +924,9 @@ func (m Model) caddyConfigLines() []string {
 	innerW := m.caddyConfigWidth() - 4
 	body := make([]string, 0, limit)
 	body = append(body, chart.Dim.Render(chart.ClampTo("文件 "+cfg.Path, innerW)))
+	rows := m.caddyConfigViewRows(limit)
+	maxScroll := max(len(cfg.Lines)-rows, 0)
+	start := clamp(m.caddyConfigScroll, 0, maxScroll)
 	switch {
 	case loading:
 		body = append(body, chart.Dim.Render("读取中…"))
@@ -785,25 +939,157 @@ func (m Model) caddyConfigLines() []string {
 		if cfg.Truncated {
 			meta += " · 已截断"
 		}
-		body = append(body, chart.Dim.Render(meta))
+		if m.caddySearching {
+			meta = fmt.Sprintf("%d 行 · 只读 · 搜索：%s█", len(cfg.Lines), m.caddySearchDraft)
+		} else {
+			meta += " · " + chart.ScrollRange(start, min(rows, len(cfg.Lines)-start), len(cfg.Lines))
+		}
+		if m.caddySearch != "" && !m.caddySearching {
+			matches := m.caddySearchMatches()
+			if len(matches) == 0 {
+				meta += fmt.Sprintf(" · 搜索 %q 未命中", m.caddySearch)
+			} else {
+				hit := clamp(m.caddySearchHit, 0, len(matches)-1) + 1
+				meta += fmt.Sprintf(" · 搜索 %q %d/%d", m.caddySearch, hit, len(matches))
+			}
+		}
+		body = append(body, chart.Dim.Render(chart.ClampTo(meta, innerW)))
 	}
 
-	rows := m.caddyConfigViewRows(limit)
 	if cfg.Err == nil && !loading && len(cfg.Lines) > 0 {
-		maxScroll := max(len(cfg.Lines)-rows, 0)
-		start := clamp(m.caddyConfigScroll, 0, maxScroll)
 		for i := start; i < len(cfg.Lines) && i < start+rows; i++ {
 			prefix := fmt.Sprintf("%4d │ ", i+1)
 			avail := max(innerW-runewidth.StringWidth(prefix), 1)
-			body = append(body, chart.Dim.Render(prefix)+chart.Text.Render(chart.ClampTo(cfg.Lines[i], avail)))
+			content := runewidth.Truncate(cfg.Lines[i], avail, "…")
+			body = append(body, chart.Dim.Render(prefix)+highlightFold(content, m.caddySearch))
 		}
 	}
 	for len(body) < limit-2 {
 		body = append(body, "")
 	}
-	body = append(body, chart.Dim.Render(strings.Repeat("─", innerW)),
-		buttonLine(innerW, []string{"[刷新]"}, []string{"[返回]", "[关闭]"}))
+	var left []string
+	switch {
+	case m.caddySearching:
+		left = []string{"[应用]"}
+	case m.caddySearch != "":
+		if innerW >= 52 {
+			left = []string{"[刷新]", "[搜索]", "[上一个]", "[下一个]"}
+		} else {
+			left = []string{"[刷新]", "[搜索]", "[‹]", "[›]"}
+		}
+	default:
+		left = []string{"[刷新]", "[搜索]"}
+	}
+	right := []string{"[返回]", "[关闭]"}
+	if m.caddySearching {
+		right = []string{"[取消]"}
+	}
+	body = append(body, chart.Dim.Render(strings.Repeat("─", innerW)), buttonLine(innerW, left, right))
 	return m.modalFrame("Caddy 配置", "只读", body, m.caddyConfigWidth())
+}
+
+// highlightFold 高亮行内所有大小写不敏感的子串；没有查询时仍按正文色输出。
+func highlightFold(line, query string) string {
+	if query == "" {
+		return chart.Text.Render(line)
+	}
+	src := []rune(line)
+	folded := foldRunes(line)
+	needle := foldRunes(query)
+	if len(needle) == 0 {
+		return chart.Text.Render(line)
+	}
+	var out strings.Builder
+	last := 0
+	for i := 0; i+len(needle) <= len(folded); {
+		if runesEqual(folded[i:i+len(needle)], needle) {
+			if last < i {
+				out.WriteString(chart.Text.Render(string(src[last:i])))
+			}
+			out.WriteString(chart.Search.Render(string(src[i : i+len(needle)])))
+			i += len(needle)
+			last = i
+			continue
+		}
+		i++
+	}
+	if last < len(src) {
+		out.WriteString(chart.Text.Render(string(src[last:])))
+	}
+	if out.Len() == 0 {
+		return chart.Text.Render(line)
+	}
+	return out.String()
+}
+
+func foldRunes(s string) []rune {
+	r := []rune(s)
+	for i := range r {
+		r[i] = unicode.ToLower(r[i])
+	}
+	return r
+}
+
+func runesEqual(a, b []rune) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (m Model) caddySearchMatches() []int {
+	if m.caddySearch == "" {
+		return nil
+	}
+	cfg, _ := m.monitor.CaddyConfigState()
+	needle := foldRunes(m.caddySearch)
+	out := make([]int, 0)
+	for i, line := range cfg.Lines {
+		hay := foldRunes(line)
+		for j := 0; j+len(needle) <= len(hay); j++ {
+			if runesEqual(hay[j:j+len(needle)], needle) {
+				out = append(out, i)
+				break
+			}
+		}
+	}
+	return out
+}
+
+func (m Model) caddyApplySearch() Model {
+	m.caddySearch = strings.TrimSpace(m.caddySearchDraft)
+	m.caddySearching = false
+	m.caddySearchHit = 0
+	return m.caddyJumpToMatch()
+}
+
+func (m Model) caddyStepSearch(delta int) Model {
+	matches := m.caddySearchMatches()
+	if len(matches) == 0 {
+		return m
+	}
+	m.caddySearchHit = (m.caddySearchHit + delta + len(matches)) % len(matches)
+	return m.caddyJumpToMatch()
+}
+
+func (m Model) caddyJumpToMatch() Model {
+	matches := m.caddySearchMatches()
+	if len(matches) == 0 {
+		return m
+	}
+	m.caddySearchHit = clamp(m.caddySearchHit, 0, len(matches)-1)
+	limit := max(m.modalMaxHeight()-2, 1)
+	rows := m.caddyConfigViewRows(limit)
+	target := matches[m.caddySearchHit] - rows/2
+	cfg, _ := m.monitor.CaddyConfigState()
+	maxScroll := max(len(cfg.Lines)-rows, 0)
+	m.caddyConfigScroll = clamp(target, 0, maxScroll)
+	return m
 }
 
 func clamp(v, lo, hi int) int {
@@ -840,36 +1126,56 @@ func (m Model) closeModal() Model {
 	m.modal = modalNone
 	m.modalScroll = 0
 	m.dockerFiltering = false
+	m.dockerLogFiltering = false
+	m.caddySearching = false
 	m.caddyMode = caddyStatus
 	m.caddyConfigScroll = 0
+	m.caddySearch = ""
+	m.caddySearchDraft = ""
+	m.caddySearchHit = 0
+	m.caddySearching = false
+	m.monitor = m.monitor.SetDockerDemand(false).SetCaddyDemand(false)
 	return m
 }
 
 func (m Model) openDocker() (Model, tea.Cmd) {
 	m = m.stopDividerDrag()
 	m.modal = modalDocker
+	m.monitor = m.monitor.SetDockerDemand(true).SetCaddyDemand(false)
 	m.dockerMode = dockerList
 	m.dockerSel = 0
 	m.dockerFilter = ""
 	m.dockerFilterDraft = ""
 	m.dockerFiltering = false
+	m.dockerSort = dockerSortState
+	m.dockerSortDesc = false
+	m.dockerLogFilter = ""
+	m.dockerLogFilterDraft = ""
+	m.dockerLogFiltering = false
 	m.dockerLogScroll = -1
-	if !m.monitor.DockerLoaded() {
-		mm, cmd := m.monitor.RefreshDockerNow()
-		m.monitor = mm
-		return m, cmd
-	}
-	return m, nil
+	mm, cmd := m.monitor.RefreshDockerNow()
+	m.monitor = mm
+	return m, cmd
 }
 
 func (m Model) openCaddy() (Model, tea.Cmd) {
 	m = m.stopDividerDrag()
 	m.modal = modalCaddy
+	m.monitor = m.monitor.SetDockerDemand(false).SetCaddyDemand(true)
 	m.caddyMode = caddyStatus
 	m.caddyConfigScroll = 0
-	mm, cmd := m.monitor.RefreshCaddySystemd()
+	mm, apiCmd := m.monitor.RefreshCaddyNow()
 	m.monitor = mm
-	return m, cmd
+	mm, sysCmd := m.monitor.RefreshCaddySystemd()
+	m.monitor = mm
+	return m, batchCmds(apiCmd, sysCmd)
+}
+
+func (m Model) openHelp() Model {
+	m = m.stopDividerDrag()
+	m.modal = modalHelp
+	m.modalScroll = 0
+	return m
 }
 
 // stopDividerDrag 结束拖动状态；打开弹窗、窗口 resize 或面板开关变化时调用。
@@ -887,12 +1193,84 @@ func (m Model) stopDividerDrag() Model {
 }
 
 func (m Model) dockerSelected() (docker.Container, bool) {
-	s := m.monitor.DockerSnapshot()
-	if len(s.Containers) == 0 {
+	containers := m.dockerContainers()
+	if len(containers) == 0 {
 		return docker.Container{}, false
 	}
-	i := clamp(m.dockerSel, 0, len(s.Containers)-1)
-	return s.Containers[i], true
+	i := clamp(m.dockerSel, 0, len(containers)-1)
+	return containers[i], true
+}
+
+// dockerContainers 返回当前过滤与排序后的派生列表；底层快照不改。
+func (m Model) dockerContainers() []docker.Container {
+	s := m.monitor.DockerSnapshot()
+	if len(s.Containers) == 0 {
+		return nil
+	}
+	query := strings.ToLower(strings.TrimSpace(m.dockerFilter))
+	out := make([]docker.Container, 0, len(s.Containers))
+	for _, c := range s.Containers {
+		if query != "" && !strings.Contains(strings.ToLower(c.Name), query) {
+			continue
+		}
+		out = append(out, c)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if m.dockerSort == dockerSortName {
+			cmp := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+			if cmp == 0 {
+				return false
+			}
+			return (cmp < 0) != m.dockerSortDesc
+		}
+		av, bv, aHas, bHas := dockerSortValues(m.dockerSort, a, b)
+		if aHas != bHas {
+			return aHas
+		}
+		if aHas {
+			switch {
+			case av < bv:
+				return !m.dockerSortDesc
+			case av > bv:
+				return m.dockerSortDesc
+			}
+		}
+		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+	})
+	return out
+}
+
+func dockerSortValues(key dockerSortKey, a, b docker.Container) (av, bv float64, aHas, bHas bool) {
+	switch key {
+	case dockerSortCPU:
+		return a.CPUPercent, b.CPUPercent, a.HasCPU, b.HasCPU
+	case dockerSortMem:
+		return float64(a.MemUsage), float64(b.MemUsage), a.HasStats, b.HasStats
+	case dockerSortState:
+		return float64(dockerStateRank(a)), float64(dockerStateRank(b)), true, true
+	default:
+		return 0, 0, false, false
+	}
+}
+
+func dockerStateRank(c docker.Container) int {
+	switch strings.ToLower(c.State) {
+	case "running":
+		return 0
+	case "restarting":
+		return 1
+	case "paused":
+		return 2
+	case "created":
+		return 3
+	case "exited":
+		return 4
+	case "dead":
+		return 5
+	default:
+		return 6
+	}
 }
 
 func (m Model) dockerClick(msg tea.MouseClickMsg, r overlay.Rect) (Model, tea.Cmd) {
@@ -912,15 +1290,15 @@ func (m Model) dockerClick(msg tea.MouseClickMsg, r overlay.Rect) (Model, tea.Cm
 	c, hasSel := m.dockerSelected()
 
 	if m.dockerMode == dockerLogs {
-		if m.dockerFiltering {
+		if m.dockerLogFiltering {
 			switch {
 			case buttonHit(line, x, "[应用]"):
-				m.dockerFilter = m.dockerFilterDraft
-				m.dockerFiltering = false
+				m.dockerLogFilter = m.dockerLogFilterDraft
+				m.dockerLogFiltering = false
 				m.dockerLogScroll = -1
 			case buttonHit(line, x, "[取消]"):
-				m.dockerFiltering = false
-				m.dockerFilterDraft = m.dockerFilter
+				m.dockerLogFiltering = false
+				m.dockerLogFilterDraft = m.dockerLogFilter
 			}
 			return m, nil
 		}
@@ -931,14 +1309,27 @@ func (m Model) dockerClick(msg tea.MouseClickMsg, r overlay.Rect) (Model, tea.Cm
 			m.dockerMode = dockerList
 			return m, nil
 		case buttonHit(line, x, "[过滤]"):
-			m.dockerFiltering = true
-			m.dockerFilterDraft = m.dockerFilter
+			m.dockerLogFiltering = true
+			m.dockerLogFilterDraft = m.dockerLogFilter
 			return m, nil
 		case buttonHit(line, x, "[刷新]") && hasSel:
 			mm, cmd := m.monitor.FetchDockerLogs(c.ID)
 			m.monitor = mm
 			m.dockerLogScroll = -1
 			return m, cmd
+		}
+		return m, nil
+	}
+
+	if m.dockerFiltering {
+		switch {
+		case buttonHit(line, x, "[应用]"):
+			m.dockerFilter = strings.TrimSpace(m.dockerFilterDraft)
+			m.dockerFiltering = false
+			m.dockerSel = 0
+		case buttonHit(line, x, "[取消]"):
+			m.dockerFiltering = false
+			m.dockerFilterDraft = m.dockerFilter
 		}
 		return m, nil
 	}
@@ -950,6 +1341,18 @@ func (m Model) dockerClick(msg tea.MouseClickMsg, r overlay.Rect) (Model, tea.Cm
 		mm, cmd := m.monitor.RefreshDockerNow()
 		m.monitor = mm
 		return m, cmd
+	case buttonHit(line, x, "[过滤]"):
+		m.dockerFiltering = true
+		m.dockerFilterDraft = m.dockerFilter
+		return m, nil
+	case buttonHit(line, x, "[名称"):
+		return m.toggleDockerSort(dockerSortName), nil
+	case buttonHit(line, x, "[CPU"):
+		return m.toggleDockerSort(dockerSortCPU), nil
+	case buttonHit(line, x, "[内存"):
+		return m.toggleDockerSort(dockerSortMem), nil
+	case buttonHit(line, x, "[状态"):
+		return m.toggleDockerSort(dockerSortState), nil
 	case buttonHit(line, x, "[日志]"):
 		return m.enterDockerLogs()
 	case hasSel && buttonHit(line, x, "[重启]"):
@@ -966,10 +1369,10 @@ func (m Model) dockerClick(msg tea.MouseClickMsg, r overlay.Rect) (Model, tea.Cm
 		return m, cmd
 	}
 
-	s := m.monitor.DockerSnapshot()
+	containers := m.dockerContainers()
 	innerW := m.dockerModalWidth() - 4
 	nameW := max(innerW-27, 8)
-	for i, cc := range s.Containers {
+	for i, cc := range containers {
 		if body[bodyIdx] == m.dockerRow(cc, false, innerW, nameW) ||
 			body[bodyIdx] == m.dockerRow(cc, true, innerW, nameW) {
 			m.dockerSel = i
@@ -977,6 +1380,17 @@ func (m Model) dockerClick(msg tea.MouseClickMsg, r overlay.Rect) (Model, tea.Cm
 		}
 	}
 	return m, nil
+}
+
+func (m Model) toggleDockerSort(key dockerSortKey) Model {
+	if m.dockerSort == key {
+		m.dockerSortDesc = !m.dockerSortDesc
+	} else {
+		m.dockerSort = key
+		m.dockerSortDesc = false
+	}
+	m.dockerSel = 0
+	return m
 }
 
 func (m Model) caddyClick(msg tea.MouseClickMsg, r overlay.Rect) (Model, tea.Cmd) {
@@ -988,17 +1402,43 @@ func (m Model) caddyClick(msg tea.MouseClickMsg, r overlay.Rect) (Model, tea.Cmd
 	line := lines[idx]
 	x := msg.X - r.X
 	if m.caddyMode == caddyConfig {
+		if m.caddySearching {
+			switch {
+			case buttonHit(line, x, "[应用]"):
+				return m.caddyApplySearch(), nil
+			case buttonHit(line, x, "[取消]"):
+				m.caddySearching = false
+				m.caddySearchDraft = m.caddySearch
+			}
+			return m, nil
+		}
 		switch {
 		case buttonHit(line, x, "[关闭]"):
 			return m.closeModal(), nil
 		case buttonHit(line, x, "[返回]"):
 			m.caddyMode = caddyStatus
+			m.caddySearch = ""
+			m.caddySearchDraft = ""
+			m.caddySearchHit = 0
+			m.caddySearching = false
 			return m, nil
 		case buttonHit(line, x, "[刷新]"):
 			mm, cmd := m.monitor.LoadCaddyConfig()
 			m.monitor = mm
 			m.caddyConfigScroll = 0
 			return m, cmd
+		case buttonHit(line, x, "[搜索]"):
+			m.caddySearching = true
+			m.caddySearchDraft = m.caddySearch
+			return m, nil
+		case buttonHit(line, x, "[上一个]"):
+			return m.caddyStepSearch(-1), nil
+		case buttonHit(line, x, "[下一个]"):
+			return m.caddyStepSearch(1), nil
+		case buttonHit(line, x, "[‹]"):
+			return m.caddyStepSearch(-1), nil
+		case buttonHit(line, x, "[›]"):
+			return m.caddyStepSearch(1), nil
 		}
 		return m, nil
 	}
@@ -1020,6 +1460,10 @@ func (m Model) caddyClick(msg tea.MouseClickMsg, r overlay.Rect) (Model, tea.Cmd
 	if buttonHit(line, x, "[配置文件]") {
 		m.caddyMode = caddyConfig
 		m.caddyConfigScroll = 0
+		m.caddySearch = ""
+		m.caddySearchDraft = ""
+		m.caddySearchHit = 0
+		m.caddySearching = false
 		mm, cmd := m.monitor.LoadCaddyConfig()
 		m.monitor = mm
 		return m, cmd
@@ -1027,6 +1471,10 @@ func (m Model) caddyClick(msg tea.MouseClickMsg, r overlay.Rect) (Model, tea.Cmd
 	if tailHit(line, x, "文件") {
 		m.caddyMode = caddyConfig
 		m.caddyConfigScroll = 0
+		m.caddySearch = ""
+		m.caddySearchDraft = ""
+		m.caddySearchHit = 0
+		m.caddySearching = false
 		mm, cmd := m.monitor.LoadCaddyConfig()
 		m.monitor = mm
 		return m, cmd
@@ -1053,9 +1501,9 @@ func (m Model) enterDockerLogs() (Model, tea.Cmd) {
 	}
 	m.dockerMode = dockerLogs
 	m.dockerLogScroll = -1
-	m.dockerFilter = ""
-	m.dockerFilterDraft = ""
-	m.dockerFiltering = false
+	m.dockerLogFilter = ""
+	m.dockerLogFilterDraft = ""
+	m.dockerLogFiltering = false
 	mm, cmd := m.monitor.FetchDockerLogs(c.ID)
 	m.monitor = mm
 	return m, cmd
@@ -1075,7 +1523,11 @@ func (m Model) dockerScrollBy(delta int) Model {
 
 func (m Model) dockerLogViewRows() int {
 	bodyMax := max(m.modalMaxHeight()-2, 1)
-	return max(bodyMax-3, 1)
+	return dockerLogRows(bodyMax)
+}
+
+func dockerLogRows(bodyLimit int) int {
+	return max(bodyLimit-4, 1)
 }
 
 // refreshVisibility 从设置页重算所有面板的可见性并交给系统状态页（A7）。
@@ -1086,6 +1538,32 @@ func (m Model) refreshVisibility() Model {
 		m.clearFocus()
 	}
 	return m
+}
+
+// newlyVisibleRefresh 在开关/保存让面板重新出现时立即取一次数，而不是等下一个轮询周期。
+func (m Model) newlyVisibleRefresh(before, after monitor.Visibility) (Model, tea.Cmd) {
+	var cmds []tea.Cmd
+	if !before.OpenCode && after.OpenCode {
+		mm, cmd := m.monitor.Refresh(false)
+		m.monitor = mm
+		cmds = append(cmds, cmd)
+	}
+	if !before.CommandCode && after.CommandCode {
+		mm, cmd := m.monitor.Refresh(true)
+		m.monitor = mm
+		cmds = append(cmds, cmd)
+	}
+	if !before.Docker && after.Docker {
+		mm, cmd := m.monitor.RefreshDockerNow()
+		m.monitor = mm
+		cmds = append(cmds, cmd)
+	}
+	if !before.Caddy && after.Caddy {
+		mm, cmd := m.monitor.RefreshCaddyNow()
+		m.monitor = mm
+		cmds = append(cmds, cmd)
+	}
+	return m, batchCmds(cmds...)
 }
 
 // keyScroll 处理不显示提示的常用滚动/选择键。
@@ -1125,7 +1603,7 @@ func (m Model) keyScroll(key string) Model {
 		return m
 	}
 	if m.modal == modalDocker && m.dockerMode == dockerList {
-		n := len(m.monitor.DockerSnapshot().Containers)
+		n := len(m.dockerContainers())
 		if n == 0 {
 			return m
 		}
@@ -1279,7 +1757,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	// Docker 日志过滤输入：只接受文本/退格，q 也是文本；鼠标点击继续往下走（应用/取消按钮）。
-	if m.modal == modalDocker && m.dockerMode == dockerLogs && m.dockerFiltering {
+	if m.modal == modalDocker && m.dockerMode == dockerLogs && m.dockerLogFiltering {
+		if key, ok := msg.(tea.KeyPressMsg); ok {
+			if key.String() == "backspace" {
+				r := []rune(m.dockerLogFilterDraft)
+				if len(r) > 0 {
+					m.dockerLogFilterDraft = string(r[:len(r)-1])
+				}
+				return m, nil
+			}
+			if key.Text != "" && key.Mod&tea.ModCtrl == 0 {
+				m.dockerLogFilterDraft += key.Text
+			}
+			return m, nil
+		}
+	}
+
+	// Docker 列表过滤输入同样只接受文本/退格。
+	if m.modal == modalDocker && m.dockerMode == dockerList && m.dockerFiltering {
 		if key, ok := msg.(tea.KeyPressMsg); ok {
 			if key.String() == "backspace" {
 				r := []rune(m.dockerFilterDraft)
@@ -1295,7 +1790,36 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 
+	// Caddyfile 搜索输入：q/? 等普通字符都是查询文本。
+	if m.modal == modalCaddy && m.caddyMode == caddyConfig && m.caddySearching {
+		if key, ok := msg.(tea.KeyPressMsg); ok {
+			if key.String() == "backspace" {
+				r := []rune(m.caddySearchDraft)
+				if len(r) > 0 {
+					m.caddySearchDraft = string(r[:len(r)-1])
+				}
+				return m, nil
+			}
+			if key.Text != "" && key.Mod&tea.ModCtrl == 0 {
+				m.caddySearchDraft += key.Text
+			}
+			return m, nil
+		}
+	}
+
 	switch msg := msg.(type) {
+	case tea.BackgroundColorMsg:
+		if msg.Color == nil {
+			return m, nil
+		}
+		dark := msg.IsDark()
+		if dark == m.dark && theme.Current().Dark == dark {
+			return m, nil
+		}
+		m.dark = dark
+		applyTheme(dark)
+		return m, tea.ClearScreen
+
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
@@ -1315,11 +1839,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case settings.TogglesChangedMsg:
 		// 展示开关变动：系统状态页增删面板并重排网格（同行其余变宽、整行都关则删行）。
 		m = m.stopDividerDrag()
+		before := m.monitor.PanelVisibility()
 		m.monitor = m.monitor.SetPanelVisibility(monitorVisibility(msg.Panels))
 		if m.focusPanel != "" && !m.monitor.PanelVisible(m.focusPanel) {
 			m.clearFocus()
 		}
-		return m, nil
+		return m.newlyVisibleRefresh(before, m.monitor.PanelVisibility())
 
 	case tea.KeyPressMsg:
 		switch msg.String() {
@@ -1340,6 +1865,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.openDocker()
 		case "c":
 			return m.openCaddy()
+		case "?", "shift+?":
+			return m.openHelp(), nil
 		}
 		return m, nil
 
@@ -1384,6 +1911,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m.dockerClick(msg, r)
 			case modalCaddy:
 				return m.caddyClick(msg, r)
+			case modalHelp:
+				visibleY := msg.Y - r.Y
+				window := m.modalWindow()
+				if visibleY >= 0 && visibleY < len(window) &&
+					buttonHit(window[visibleY], msg.X-r.X, "[关闭]") {
+					return m.closeModal(), nil
+				}
 			}
 			return m, nil
 		}

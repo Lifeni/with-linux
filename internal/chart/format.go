@@ -90,6 +90,26 @@ func Countdown(iso string, now time.Time) string {
 	return fmt.Sprintf("%dm", mins%60)
 }
 
+// ScrollRange 把 0 基起点、可见行数和总数格式化成紧凑的滚动位置提示：
+// 空列表「0/0」、无需滚动「全部」、单行可见「3/200」、多行「3–17/200」。
+func ScrollRange(start, visible, total int) string {
+	if total <= 0 || visible <= 0 {
+		return "0/0"
+	}
+	start = max(start, 0)
+	if maxStart := max(total-visible, 0); start > maxStart {
+		start = maxStart
+	}
+	end := min(start+visible, total)
+	if start == 0 && end >= total {
+		return "全部"
+	}
+	if end-start == 1 {
+		return fmt.Sprintf("%d/%d", start+1, total)
+	}
+	return fmt.Sprintf("%d–%d/%d", start+1, end, total)
+}
+
 // NiceCeil 把 v 向上圆整到 1/2/5×10ⁿ，用作自动量程的上界。
 func NiceCeil(v float64) float64 {
 	if v <= 0 || math.IsNaN(v) || math.IsInf(v, 0) {

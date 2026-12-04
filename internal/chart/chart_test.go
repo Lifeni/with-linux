@@ -146,6 +146,30 @@ func TestDimANSIKeepsRedAndAmberHue(t *testing.T) {
 	}
 }
 
+func TestLightThemeRebuildsStylesAndKeepsFadeHue(t *testing.T) {
+	SetDark(false)
+	defer SetDark(true)
+	if got := Text.Render("x"); !strings.Contains(got, "38;5;235") {
+		t.Fatalf("浅色正文色 = %q, want 235", got)
+	}
+	if got := stBorder.Render("x"); !strings.Contains(got, "38;5;250") {
+		t.Fatalf("浅色边框色 = %q, want 250", got)
+	}
+	lines := []string{
+		Red.Render("one"),
+		Red.Render("two"),
+		Red.Render("three"),
+		Red.Render("four"),
+	}
+	for _, line := range FadeRows(lines, true, false) {
+		idx := firstForegroundIndex(t, line)
+		r, g, b := xtermRGB(idx)
+		if r <= g || r <= b {
+			t.Fatalf("浅色主题渐隐丢了红色色相：idx=%d rgb=(%d,%d,%d)", idx, r, g, b)
+		}
+	}
+}
+
 func firstForegroundIndex(t *testing.T, s string) int {
 	t.Helper()
 	const marker = "38;5;"

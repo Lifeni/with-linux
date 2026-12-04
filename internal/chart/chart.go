@@ -14,6 +14,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/mattn/go-runewidth"
+
+	"github.com/Lifeni/with-linux/internal/theme"
 )
 
 var (
@@ -27,6 +29,7 @@ var (
 	stGreen  = lipgloss.NewStyle().Foreground(lipgloss.Color("40"))
 	stBlue   = lipgloss.NewStyle().Foreground(lipgloss.Color("68"))
 	stCyan   = lipgloss.NewStyle().Foreground(lipgloss.Color("36"))
+	stSearch = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("16")).Background(lipgloss.Color("220"))
 )
 
 // 对外暴露的样式：面板内容用它，配色与设置页/原用量页一致。
@@ -37,6 +40,8 @@ var (
 	Red   = stRed
 	Green = stGreen
 	Title = stTitle
+	// Search 是只读配置搜索命中的高亮样式。
+	Search = stSearch
 )
 
 // SeriesBlue / SeriesCyan 是双序列曲线（网络 ↓↑、磁盘读写）的两条颜色。
@@ -44,6 +49,28 @@ var (
 	SeriesBlue = stBlue
 	SeriesCyan = stCyan
 )
+
+// SetDark 按明暗主题重建全部样式；导出样式变量也同步更新，调用点无需感知主题。
+func SetDark(dark bool) {
+	theme.SetDark(dark)
+	p := theme.Current()
+	stTitle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(p.Title))
+	stValue = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(p.Value))
+	stBorder = lipgloss.NewStyle().Foreground(lipgloss.Color(p.Border))
+	stText = lipgloss.NewStyle().Foreground(lipgloss.Color(p.Text))
+	stDim = lipgloss.NewStyle().Foreground(lipgloss.Color(p.Dim))
+	stAmber = lipgloss.NewStyle().Foreground(lipgloss.Color(p.Amber))
+	stRed = lipgloss.NewStyle().Foreground(lipgloss.Color(p.Red))
+	stGreen = lipgloss.NewStyle().Foreground(lipgloss.Color(p.Green))
+	stBlue = lipgloss.NewStyle().Foreground(lipgloss.Color(p.Blue))
+	stCyan = lipgloss.NewStyle().Foreground(lipgloss.Color(p.Cyan))
+	stSearch = lipgloss.NewStyle().Bold(true).
+		Foreground(lipgloss.Color(p.SearchFg)).
+		Background(lipgloss.Color(p.SearchBg))
+
+	Text, Dim, Amber, Red, Green, Title, Search = stText, stDim, stAmber, stRed, stGreen, stTitle, stSearch
+	SeriesBlue, SeriesCyan = stBlue, stCyan
+}
 
 var sgrRE = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
@@ -119,7 +146,7 @@ func FadeText(s string, width int) string {
 	split := max(len(r)-2, 0)
 	out := stText.Render(string(r[:split]))
 	if split < len(r) {
-		out += lipgloss.NewStyle().Foreground(lipgloss.Color("245")).Render(string(r[split]))
+		out += lipgloss.NewStyle().Foreground(lipgloss.Color(theme.Current().FadeAccent)).Render(string(r[split]))
 	}
 	if split+1 < len(r) {
 		out += stDim.Render(string(r[split+1]))
@@ -174,7 +201,7 @@ func dimANSI(s string, factor float64) string {
 				idx, err := strconv.Atoi(parts[i+2])
 				if err == nil && idx >= 0 {
 					r, g, b := xtermRGB(idx)
-					out = append(out, "38", "5", strconv.Itoa(nearestXterm(scaleRGB(r, g, b, factor))))
+					out = append(out, "38", "5", strconv.Itoa(nearestXterm(fadeRGB(r, g, b, factor))))
 				} else {
 					out = append(out, parts[i:i+3]...)
 				}
@@ -184,7 +211,7 @@ func dimANSI(s string, factor float64) string {
 				g, errG := strconv.Atoi(parts[i+3])
 				b, errB := strconv.Atoi(parts[i+4])
 				if errR == nil && errG == nil && errB == nil {
-					r, g, b = scaleRGB(r, g, b, factor)
+					r, g, b = fadeRGB(r, g, b, factor)
 					out = append(out, "38", "2", strconv.Itoa(r), strconv.Itoa(g), strconv.Itoa(b))
 				} else {
 					out = append(out, parts[i:i+5]...)
@@ -192,11 +219,11 @@ func dimANSI(s string, factor float64) string {
 				i += 5
 			case n >= 30 && n <= 37:
 				r, g, b := xtermRGB(n - 30)
-				out = append(out, "38", "5", strconv.Itoa(nearestXterm(scaleRGB(r, g, b, factor))))
+				out = append(out, "38", "5", strconv.Itoa(nearestXterm(fadeRGB(r, g, b, factor))))
 				i++
 			case n >= 90 && n <= 97:
 				r, g, b := xtermRGB(n - 90 + 8)
-				out = append(out, "38", "5", strconv.Itoa(nearestXterm(scaleRGB(r, g, b, factor))))
+				out = append(out, "38", "5", strconv.Itoa(nearestXterm(fadeRGB(r, g, b, factor))))
 				i++
 			default:
 				out = append(out, p)
@@ -236,6 +263,17 @@ func scaleRGB(r, g, b int, factor float64) (int, int, int) {
 		return max(0, min(255, int(float64(v)*factor+0.5)))
 	}
 	return scale(r), scale(g), scale(b)
+}
+
+// fadeRGB 在两个主题方向上都降低对比度：深色背景向黑混合，浅色背景向白混合。
+func fadeRGB(r, g, b int, factor float64) (int, int, int) {
+	if theme.Current().Dark {
+		return scaleRGB(r, g, b, factor)
+	}
+	lighten := func(v int) int {
+		return max(0, min(255, int(float64(v)*factor+255*(1-factor)+0.5)))
+	}
+	return lighten(r), lighten(g), lighten(b)
 }
 
 func nearestXterm(r, g, b int) int {

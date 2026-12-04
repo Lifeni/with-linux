@@ -22,6 +22,7 @@ type Model struct {
 	nextFetchAt time.Time
 	fetching    bool
 	hasKey      bool
+	disabled    bool
 
 	apiKey         string
 	configPath     string
@@ -70,6 +71,9 @@ func (m Model) fetchCmd() tea.Cmd {
 
 // startFetch 取消旧请求并立即发起一轮新取数。请求代次会让迟到的旧结果失效。
 func (m Model) startFetch() (Model, tea.Cmd) {
+	if m.disabled {
+		return m, nil
+	}
 	if m.cancel != nil {
 		m.cancel()
 	}
@@ -83,8 +87,33 @@ func (m Model) startFetch() (Model, tea.Cmd) {
 // Init 启动 New 中已经准备好的取数。每秒推进由 monitor 的主 tick 统一调用 Tick，
 // 避免用量子模型各维护一条独立计时链。
 func (m Model) Init() tea.Cmd {
+	if m.disabled || !m.fetching {
+		return nil
+	}
 	return m.fetchCmd()
 }
+
+// SetEnabled 暂停或恢复自动轮询。禁用时取消在途请求，避免隐藏面板继续占用网络。
+func (m Model) SetEnabled(enabled bool) Model {
+	if m.Enabled() == enabled {
+		return m
+	}
+	m.disabled = !enabled
+	if !enabled {
+		if m.cancel != nil {
+			m.cancel()
+		}
+		m.fetchID++
+		m.fetching = false
+		m.fetchCtx = nil
+		m.cancel = nil
+		m.nextFetchAt = time.Time{}
+	}
+	return m
+}
+
+// Enabled 报告自动轮询是否启用（测试与 monitor 同步用）。
+func (m Model) Enabled() bool { return !m.disabled }
 
 func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -110,6 +139,9 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		return m, nil
 
 	case RefreshMsg:
+		if m.disabled {
+			return m, nil
+		}
 		m = m.reloadKey()
 		m, cmd := m.startFetch()
 		return m, cmd
@@ -129,6 +161,9 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 // 返回的命令只可能是取数命令，下一拍由 monitor 的主 tick 继续安排。
 func (m Model) Tick(now time.Time) (Model, tea.Cmd) {
 	m.now = now
+	if m.disabled {
+		return m, nil
+	}
 	if !m.fetching && m.hasKey && !m.nextFetchAt.IsZero() && !m.now.Before(m.nextFetchAt) {
 		return m.startFetch()
 	}

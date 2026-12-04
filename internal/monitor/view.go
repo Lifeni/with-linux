@@ -15,6 +15,7 @@ import (
 	"github.com/Lifeni/with-linux/internal/cmdusage"
 	"github.com/Lifeni/with-linux/internal/grid"
 	"github.com/Lifeni/with-linux/internal/sysstat"
+	"github.com/Lifeni/with-linux/internal/theme"
 	"github.com/Lifeni/with-linux/internal/usage"
 )
 
@@ -86,6 +87,22 @@ var (
 	frameCC    = lipgloss.NewStyle().Foreground(lipgloss.Color("68"))
 	frameDim   = lipgloss.NewStyle().Foreground(lipgloss.Color("240"))
 )
+
+// SetDark 按明暗主题重建面板线框与拖动高亮颜色。
+func SetDark(dark bool) {
+	theme.SetDark(dark)
+	p := theme.Current()
+	frameTitle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(p.FrameTitle))
+	frameCPU = lipgloss.NewStyle().Foreground(lipgloss.Color(p.FrameCPU))
+	frameMem = lipgloss.NewStyle().Foreground(lipgloss.Color(p.FrameMem))
+	frameDisk = lipgloss.NewStyle().Foreground(lipgloss.Color(p.FrameDisk))
+	frameNet = lipgloss.NewStyle().Foreground(lipgloss.Color(p.FrameNet))
+	frameDock = lipgloss.NewStyle().Foreground(lipgloss.Color(p.FrameDock))
+	frameCaddy = lipgloss.NewStyle().Foreground(lipgloss.Color(p.FrameCaddy))
+	frameOC = lipgloss.NewStyle().Foreground(lipgloss.Color(p.FrameOC))
+	frameCC = lipgloss.NewStyle().Foreground(lipgloss.Color(p.FrameCC))
+	frameDim = lipgloss.NewStyle().Foreground(lipgloss.Color(p.FrameDim))
+}
 
 // frameTheme 按面板标题选框色；核心子框跟随 CPU。
 func frameTheme(title string) (border, titleStyle lipgloss.Style) {
@@ -602,7 +619,8 @@ func (m Model) highlightDivider(lines []string, width, height int, dividers []gr
 	canvas := lipgloss.NewCanvas(width, height)
 	layer := lipgloss.NewLayer(strings.Join(base, "\n"))
 	layer.Draw(canvas, image.Rect(0, 0, width, height))
-	fg, bg := lipgloss.Color("230"), lipgloss.Color("68")
+	fg := lipgloss.Color(theme.Current().DividerFg)
+	bg := lipgloss.Color(theme.Current().DividerBg)
 	for y := max(d.Y, 0); y < min(d.Y+d.H, height); y++ {
 		for x := max(d.X, 0); x < min(d.X+d.W, width); x++ {
 			cell := canvas.CellAt(x, y)
@@ -728,9 +746,6 @@ func (m Model) dockerBodyCount() int {
 	if n == 0 {
 		n = 1 // “暂无容器”
 	}
-	if _, ok := m.dockerSnap.BusiestCPU(); ok {
-		n++
-	}
 	return n
 }
 
@@ -742,19 +757,15 @@ func (m Model) caddyBodyCount() int {
 	if len(m.caddySnap.Domains) == 0 {
 		n++ // “暂无域名”
 	}
-	return n + 1 // 配置文件
+	return n
 }
 
 func dockerListRows(innerH int) int {
-	headerRows := 0
-	if innerH >= 10 {
-		headerRows = 1
-	}
-	return max(innerH-1-headerRows, 0)
+	return max(innerH-2, 0) // 固定列头 + 固定末行汇总
 }
 
 func caddyListRows(innerH int) int {
-	return max(innerH-1, 0)
+	return max(innerH-2, 0) // 固定列头 + 固定末行计数
 }
 
 func (m Model) dockerSummary(width int) string {
@@ -767,11 +778,11 @@ func (m Model) dockerSummary(width int) string {
 		return chart.FitFields([]string{title, chart.Red.Render("不可达")}, " · ", width)
 	}
 	state := chart.Green.Render("●") + " " + fmt.Sprintf("%d/%d 运行", s.Running, s.Total)
-	fields := []string{title, state, chart.Dim.Render("CPU " + chart.Pct(s.CPUPercent)), chart.Dim.Render("内存 " + chart.Bytes(float64(s.MemUsage)))}
-	if c, ok := s.BusiestCPU(); ok {
-		fields = append(fields, chart.Dim.Render("最忙 "+c.Name+" "+chart.Pct(c.CPUPercent)))
-	}
-	return chart.FitFields(fields, " · ", width)
+	return chart.FitFields([]string{
+		title, state,
+		chart.Dim.Render("CPU " + chart.Pct(s.CPUPercent)),
+		chart.Dim.Render("内存 " + chart.Bytes(float64(s.MemUsage))),
+	}, " · ", width)
 }
 
 func (m Model) caddySummary(width int) string {
@@ -1076,6 +1087,20 @@ func metricRows(cells []metricCell, width, maxCols int) []string {
 	return out
 }
 
+// metricFooter 把全部指标压成固定一行，保证面板最后一行始终是汇总信息；
+// 列宽不足时由 metricLine 截断单个值，不折行、不丢整列。
+func metricFooter(cells []metricCell, width int) string {
+	if len(cells) == 0 || width <= 0 {
+		return ""
+	}
+	widths := splitWidths(width, len(cells), 2)
+	parts := make([]string, len(cells))
+	for i, c := range cells {
+		parts[i] = metricLine(c, widths[i])
+	}
+	return chart.ClampTo(strings.Join(parts, "  "), width)
+}
+
 // splitWidths 把 width 分给 cols 个单元格，中间各留 gap 格；余数从左到右分配。
 func splitWidths(width, cols, gap int) []int {
 	if cols <= 0 {
@@ -1118,6 +1143,29 @@ func finishPanel(lines []string, width, height int, hint string) []string {
 		lines = lines[:height]
 	}
 	return lines
+}
+
+// composeServiceCard 把固定列头、可滚动列表和固定末行汇总拼成面板正文；
+// 高度只剩 1 行时退化为汇总行，列表未溢出时空行留在列表与末行之间。
+func composeServiceCard(header string, body []string, footer string, height, scroll int) []string {
+	if height <= 0 {
+		return nil
+	}
+	if height == 1 {
+		return []string{footer}
+	}
+	rows := max(height-2, 0)
+	start := max(min(scroll, max(len(body)-rows, 0)), 0)
+	end := min(start+rows, len(body))
+	visible := append([]string(nil), body[start:end]...)
+	visible = chart.FadeRows(visible, start > 0, end < len(body))
+	lines := make([]string, 0, height)
+	lines = append(lines, header)
+	lines = append(lines, visible...)
+	for len(lines) < height-1 {
+		lines = append(lines, "")
+	}
+	return append(lines, footer)
 }
 
 func statTitleLine(b statBlock, width int) string {
@@ -1850,19 +1898,13 @@ func (m Model) dockerPanel(w, h int) []string {
 			chart.Dim.Render("检查 Docker 服务"),
 		)
 	}
-	lines := metricRows([]metricCell{
+	nameW := max(innerW-25, 6)
+	header := dockerHeader(nameW)
+	footer := metricFooter([]metricCell{
 		{label: "CPU", value: chart.Pct(s.CPUPercent), style: chart.Dim},
 		{label: "内存", value: chart.Bytes(float64(s.MemUsage)), style: chart.Dim},
-	}, innerW, 2)
-	// 名称列吃掉剩余宽度，最右侧放状态（UP/EXIT），不留空。
-	nameW := max(innerW-25, 6)
-	// 高度够时加列头，和 btop 的进程表一样把各列含义写清楚。
-	if innerH >= 10 && len(s.Containers) > 0 {
-		lines = append(lines, dockerHeader(nameW))
-	}
-
-	// 汇总行和列头固定，其余内容组成可滚动正文；刷新后由渲染时的 clamp 自动纠偏。
-	body := make([]string, 0, len(s.Containers)+1)
+	}, innerW)
+	body := make([]string, 0, len(s.Containers))
 	for _, c := range s.Containers {
 		cpu := "[--]"
 		cpuStyle := chart.Dim
@@ -1889,21 +1931,9 @@ func (m Model) dockerPanel(w, h int) []string {
 			stateStyle.Render(fmt.Sprintf("%7s", c.ShortState())))
 	}
 	if len(s.Containers) == 0 {
-		remaining := max(innerH-len(lines), 0)
-		lines = append(lines, centerPanelMessages(innerW, remaining, chart.Dim.Render("暂无容器"))...)
-		return framed("Docker", "0/0", lines, w, h)
+		body = append(body, centerPanelMessages(innerW, 1, chart.Dim.Render("暂无容器"))...)
 	}
-	if c, ok := s.BusiestCPU(); ok {
-		body = append(body, metricLine(metricCell{
-			label: "最忙", value: c.Name + " " + chart.Pct(c.CPUPercent), style: chart.Dim,
-		}, innerW))
-	}
-	rows := dockerListRows(innerH)
-	start := max(min(m.dockerScroll, max(len(body)-rows, 0)), 0)
-	end := min(start+rows, len(body))
-	visible := append([]string(nil), body[start:end]...)
-	visible = chart.FadeRows(visible, start > 0, end < len(body))
-	lines = append(lines, visible...)
+	lines := composeServiceCard(header, body, footer, innerH, m.dockerScroll)
 	lines = finishPanel(lines, innerW, innerH, "")
 	return framed("Docker", fmt.Sprintf("%d/%d", s.Running, s.Total), lines, w, h)
 }
@@ -1962,13 +1992,14 @@ func (m Model) caddyPanel(w, h int) []string {
 			healthStyle = chart.Red
 		}
 	}
-	lines := metricRows([]metricCell{
+	header := caddyHeader(leftW, rightW)
+	footer := metricFooter([]metricCell{
 		{label: "域名", value: strconv.Itoa(len(s.Domains)), style: chart.SeriesCyan},
 		{label: "路由", value: strconv.Itoa(s.Routes), style: chart.SeriesCyan},
 		{label: "上游", value: healthValue, style: healthStyle},
 		{label: "请求", value: strconv.Itoa(s.Requests), style: chart.Dim},
-	}, innerW, 4)
-	body := make([]string, 0, max(len(s.Domains), len(s.Upstreams))+2)
+	}, innerW)
+	body := make([]string, 0, max(len(s.Domains), len(s.Upstreams))+1)
 	rows := max(len(s.Domains), len(s.Upstreams))
 	for i := 0; i < rows; i++ {
 		left, right := chart.Dim.Render("—"), chart.Dim.Render("—")
@@ -1988,17 +2019,14 @@ func (m Model) caddyPanel(w, h int) []string {
 	if len(s.Domains) == 0 {
 		body = append(body, centerPanelMessages(innerW, 1, chart.Dim.Render("暂无域名"))...)
 	}
-	body = append(body,
-		metricLine(metricCell{label: "文件", value: s.ConfigPath, style: chart.Dim}, innerW),
-	)
-	visibleRows := caddyListRows(innerH)
-	start := max(min(m.caddyScroll, max(len(body)-visibleRows, 0)), 0)
-	end := min(start+visibleRows, len(body))
-	visible := append([]string(nil), body[start:end]...)
-	visible = chart.FadeRows(visible, start > 0, end < len(body))
-	lines = append(lines, visible...)
+	lines := composeServiceCard(header, body, footer, innerH, m.caddyScroll)
 	lines = finishPanel(lines, innerW, innerH, "")
 	return framed("Caddy", "运行中", lines, w, h)
+}
+
+func caddyHeader(leftW, rightW int) string {
+	// 数据行分别在域名/上游前放状态点与空格；列头用等宽占位，保证列名从同一起点开始。
+	return twoColumnLine(chart.Dim.Render("  域名"), chart.Dim.Render("  上游"), leftW, rightW)
 }
 
 func twoColumnLine(left, right string, leftW, rightW int) string {

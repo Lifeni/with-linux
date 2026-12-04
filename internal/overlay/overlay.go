@@ -9,12 +9,11 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/Lifeni/with-linux/internal/chart"
+	"github.com/Lifeni/with-linux/internal/theme"
 )
 
 // Rect 是弹窗在屏幕上的位置与尺寸（字符格）。
 type Rect struct{ X, Y, W, H int }
-
-const dimColor = "240"
 
 // Bounds 计算弹窗的居中矩形。弹窗最多占屏幕宽减 4、高减 2（四周留背景）；
 // 终端过小时退化为可用宽高。内容超出矩形时由调用方先裁剪/滚动。
@@ -76,7 +75,7 @@ func Compose(base, modal []string, width, height int) ([]string, Rect) {
 }
 
 func dim(canvas *lipgloss.Canvas, width, height int) {
-	gray := lipgloss.Color(dimColor)
+	gray := lipgloss.Color(theme.Current().OverlayDim)
 	for y := 0; y < height; y++ {
 		for x := 0; x < width; x++ {
 			cell := canvas.CellAt(x, y)

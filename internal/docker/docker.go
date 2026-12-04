@@ -22,6 +22,8 @@ const (
 	requestTimeout = 5 * time.Second
 	// 启停/重启需要等容器进程退出再启动，不能沿用普通查询的 5 秒超时。
 	ActionTimeout = 60 * time.Second
+	// StatsConcurrency 限制一次刷新同时拉取的容器统计数，避免容器多时打开过多 Engine API 连接。
+	StatsConcurrency = 8
 )
 
 // Container 是一个容器的展示快照。
@@ -333,7 +335,7 @@ func NewCollectorWithClient(c *Client) *Collector {
 
 func (c *Collector) Client() *Client { return c.client }
 
-// Refresh 拉列表并并发拉运行中容器的统计；列表失败直接返回错误快照。
+// Refresh 拉列表并用有界 worker pool 拉运行中容器的统计；列表失败直接返回错误快照。
 func (c *Collector) Refresh(ctx context.Context) Snapshot {
 	now := time.Now()
 	if ctx == nil {
@@ -355,15 +357,27 @@ func (c *Collector) Refresh(ctx context.Context) Snapshot {
 		st  *statsResponse
 		err error
 	}
+	jobs := make(chan int, len(running))
 	ch := make(chan result, len(running))
 	for _, idx := range running {
-		go func(i int) {
-			st, err := c.client.stats(ctx, containers[i].ID)
-			ch <- result{idx: i, st: st, err: err}
-		}(idx)
+		jobs <- idx
 	}
-	for range running {
-		r := <-ch
+	close(jobs)
+	workers := min(len(running), StatsConcurrency)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				st, err := c.client.stats(ctx, containers[idx].ID)
+				ch <- result{idx: idx, st: st, err: err}
+			}
+		}()
+	}
+	wg.Wait()
+	close(ch)
+	for r := range ch {
 		if r.err != nil || r.st == nil {
 			continue
 		}

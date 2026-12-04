@@ -107,6 +107,7 @@ type Model struct {
 	dockerSnap   docker.Snapshot
 	dockerLoaded bool
 	dockerFetch  bool
+	dockerDemand bool
 	dockerScroll int
 
 	dockerLogs        docker.Logs
@@ -125,6 +126,7 @@ type Model struct {
 	caddySnap   caddy.Snapshot
 	caddyLoaded bool
 	caddyFetch  bool
+	caddyDemand bool
 	caddyScroll int
 
 	caddySys        caddy.SystemdStatus
@@ -175,15 +177,38 @@ func NewWithServices(showOC, showCC bool, svc Services) Model {
 	}
 	m.sampleOnce()
 	m.cpuModel = m.collector.CPUModel()
+	m.usage = m.usage.SetEnabled(showOC)
+	m.cmdUsage = m.cmdUsage.SetEnabled(showCC)
 	return m
 }
 
 // Init 启动采样、两个用量子模型以及 Docker/Caddy 的轮询。
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(
-		m.usage.Init(), m.cmdUsage.Init(), tickCmd(),
-		dockerTickCmd(), caddyTickCmd(),
-	)
+	cmds := []tea.Cmd{tickCmd(), dockerTickCmd(), caddyTickCmd()}
+	if m.showOC {
+		cmds = append(cmds, m.usage.Init())
+	}
+	if m.showCC {
+		cmds = append(cmds, m.cmdUsage.Init())
+	}
+	return monitorBatch(cmds...)
+}
+
+func monitorBatch(cmds ...tea.Cmd) tea.Cmd {
+	out := make([]tea.Cmd, 0, len(cmds))
+	for _, cmd := range cmds {
+		if cmd != nil {
+			out = append(out, cmd)
+		}
+	}
+	switch len(out) {
+	case 0:
+		return nil
+	case 1:
+		return out[0]
+	default:
+		return tea.Batch(out...)
+	}
 }
 
 func tickCmd() tea.Cmd {
@@ -229,13 +254,19 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	case tickMsg:
 		m.now = time.Now()
 		m.sampleOnce()
-		um, uc := m.usage.Tick(m.now)
-		cm, cc := m.cmdUsage.Tick(m.now)
-		m.usage, m.cmdUsage = um, cm
+		var uc, cc tea.Cmd
+		if m.showOC {
+			um, cmd := m.usage.Tick(m.now)
+			m.usage, uc = um, cmd
+		}
+		if m.showCC {
+			cm, cmd := m.cmdUsage.Tick(m.now)
+			m.cmdUsage, cc = cm, cmd
+		}
 		return m, tea.Batch(tickCmd(), uc, cc)
 	case dockerTickMsg:
 		next := dockerTickCmd()
-		if m.docker == nil || m.dockerFetch {
+		if m.docker == nil || m.dockerFetch || !m.dockerWanted() {
 			return m, next
 		}
 		m.dockerFetch = true
@@ -247,7 +278,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		return m, nil
 	case caddyTickMsg:
 		next := caddyTickCmd()
-		if m.caddy == nil || m.caddyFetch {
+		if m.caddy == nil || m.caddyFetch || !m.caddyWanted() {
 			return m, next
 		}
 		m.caddyFetch = true
@@ -314,9 +345,15 @@ func (m Model) RetryProvider(id string) (Model, tea.Cmd) {
 // Refresh 让某个提供商立刻重读配置并取数（设置弹窗保存后由框架调用，A5）。
 func (m Model) Refresh(commandCode bool) (Model, tea.Cmd) {
 	if commandCode {
+		if !m.showCC {
+			return m, nil
+		}
 		cm, cmd := m.cmdUsage.Update(cmdusage.RefreshMsg{})
 		m.cmdUsage = cm
 		return m, cmd
+	}
+	if !m.showOC {
+		return m, nil
 	}
 	um, cmd := m.usage.Update(usage.RefreshMsg{})
 	m.usage = um
@@ -326,12 +363,16 @@ func (m Model) Refresh(commandCode bool) (Model, tea.Cmd) {
 // SetVisibility 更新两个用量面板的可见性（设置弹窗勾选框切换或保存后由框架调用，A7）。
 func (m Model) SetVisibility(openCode, commandCode bool) Model {
 	m.showOC, m.showCC = openCode, commandCode
+	m.usage = m.usage.SetEnabled(openCode)
+	m.cmdUsage = m.cmdUsage.SetEnabled(commandCode)
 	return m
 }
 
 // SetPanelVisibility 更新所有面板的可见性（设置弹窗勾选框切换或保存后由框架调用）。
 func (m Model) SetPanelVisibility(v Visibility) Model {
 	m.showOC, m.showCC = v.OpenCode, v.CommandCode
+	m.usage = m.usage.SetEnabled(v.OpenCode)
+	m.cmdUsage = m.cmdUsage.SetEnabled(v.CommandCode)
 	m.layoutActive = nil
 	m.hidden = nil
 	for id, visible := range map[string]bool{
@@ -351,6 +392,21 @@ func (m Model) SetPanelVisibility(v Visibility) Model {
 	}
 	return m
 }
+
+// SetDockerDemand / SetCaddyDemand 表示管理弹窗是否打开。弹窗打开期间即使主卡隐藏，
+// 对应轮询也要继续；关闭后由 tick 自动恢复暂停。
+func (m Model) SetDockerDemand(on bool) Model {
+	m.dockerDemand = on
+	return m
+}
+
+func (m Model) SetCaddyDemand(on bool) Model {
+	m.caddyDemand = on
+	return m
+}
+
+func (m Model) dockerWanted() bool { return m.dockerDemand || m.PanelVisible(PanelDocker) }
+func (m Model) caddyWanted() bool  { return m.caddyDemand || m.PanelVisible(PanelCaddy) }
 
 // PanelVisibility 返回当前可见性，供框架在开关变动后核对布局。
 func (m Model) PanelVisibility() Visibility {
@@ -427,7 +483,7 @@ func (m Model) FetchDockerLogs(id string) (Model, tea.Cmd) {
 
 // RefreshDockerNow 立即刷新一次容器列表与统计（弹窗里点 [刷新]）。
 func (m Model) RefreshDockerNow() (Model, tea.Cmd) {
-	if m.docker == nil || m.dockerFetch {
+	if m.docker == nil || m.dockerFetch || !m.dockerWanted() {
 		return m, nil
 	}
 	m.dockerFetch = true
@@ -468,7 +524,7 @@ func (m Model) RefreshCaddySystemd() (Model, tea.Cmd) {
 
 // RefreshCaddyNow 立即刷新一次管理 API 状态（测试/弹窗按需）。
 func (m Model) RefreshCaddyNow() (Model, tea.Cmd) {
-	if m.caddy == nil || m.caddyFetch {
+	if m.caddy == nil || m.caddyFetch || !m.caddyWanted() {
 		return m, nil
 	}
 	m.caddyFetch = true

@@ -1382,3 +1382,67 @@ ok  	with-linux/internal/app	0.093s
 - 用官方 deb 覆盖安装：`wl --version` → `wl 0.5.4`；`dpkg-query` → `0.5.4 arm64 install ok installed`；`dpkg -V with-linux` 无差异；安装后 `/usr/bin/wl` SHA-256 为 `9e3851fcfe947477000fd5243ff25496a6739a66d5ffb25bc0a9091f931c8a27`。
 - 最终本地重打包产物为 `dist/with-linux_0.5.4_arm64.deb`，deb SHA-256 为 `3267707d0f71118a4c82c4faacdee4e8aaa0772445730670103936527d24752d`；工作区与包内 README SHA-256 均为 `921ef29c9568be27c8059c4b653c7c9cc52fee1047a6b84cb354d181d3c58170`。
 - 160×40 临时空配置 tmux 实拍：Caddy 主卡显示 `运行中` 与 `/etc/caddy/Caddyfile`，不含 `API` 或 `127.0.0.1:2019`；发送 `q` 后会话正常退出。
+
+## 2026-12-04 · M46：同类 TUI 对比后的六项体验优化
+
+### 实现
+
+- 新增 `internal/theme` 共享深/浅色板；启动时 `RequestBackgroundColor`，收到 `BackgroundColorMsg` 后重建 chart、monitor、settings、overlay 与标题栏样式并清屏重绘。终端不响应或颜色为空时保持深色；浅色主题的列表渐隐改为向白混合并保留色相。
+- Docker 管理弹窗新增名称大小写不敏感过滤，以及状态/名称/CPU/内存排序；重复点击当前列切换升降序。过滤与排序只派生弹窗列表，不修改 Docker 数据层；选择、详情、鼠标命中与键盘导航共用派生结果。
+- 新增 `chart.ScrollRange` 统一可见范围文案（`全部`、`3/200`、`3–17/200`、`0/0`），接入 Docker 列表、Docker 日志与 Caddyfile 只读视图。
+- Caddyfile 只读视图新增搜索输入、大小写不敏感子串匹配、首个命中跳转、循环上一个/下一个、全行命中高亮与命中计数；按 rune 折叠，不截断中文或字节；搜索状态只在内存中保留。
+- 新增 `?` 帮助浮层，复用现有灰化背景与居中弹窗，集中说明鼠标、静默键盘、Docker 过滤/排序与 Caddyfile 搜索；设置、Docker 过滤和 Caddy 搜索输入态中的 `?` 仍作为文本。
+- 隐藏 AI／Docker／Caddy 面板时暂停自动轮询并取消 AI 在途请求；重新显示或打开对应管理弹窗时立即刷新。Docker 容器统计改为最多 8 个 worker 的有界并发池。
+- AGENTS、PLAN、FINDINGS、README 与 CHANGELOG 同步本轮范围与交互口径；依赖更新到 Bubble Tea v2.2.0、Bubbles v2.2.2、Lip Gloss v2.1.1，Go 最低补丁版为 1.27.4，无新增直接依赖。
+
+### 验证
+
+- `go test -count=1 ./...`：全部测试包通过；覆盖主题切换、帮助浮层与输入态隔离、Docker 过滤/排序、滚动范围、Caddyfile 搜索与高亮、隐藏轮询暂停/弹窗 demand 恢复，以及 24 个容器时统计并发峰值不超过 8。
+- `gofmt -l .`、`go mod tidy -diff`、`go vet ./...`、`git diff --check` 均无输出。
+- `CGO_ENABLED=0` 的 `linux/amd64`、`linux/arm64` 构建通过；`file` 均确认静态链接，`ldd` 均为 `not a dynamic executable`。
+- 生成并覆盖安装 `dist/with-linux_0.5.4_arm64.deb`：`dpkg-query` → `0.5.4 arm64 install ok installed`，`wl --version` → `wl 0.5.4`，`dpkg -V with-linux` 无差异；`/usr/bin/wl` 与 `dist/pkg/wl-linux-arm64` SHA-256 同为 `7078470c63691df16b885765b2475a6c289e3c3268efd2efa1c4b896122ee9cb`，deb SHA-256 为 `d4c2f63df21eb28ad40fe7915325c2fbb3dacf2ed8b0ddab6e17520f4f9784bc`，工作区与安装包内 README SHA-256 同为 `2488fdc2831653eaaab77e02fa18e36439c706bbf4314ac76688db12d05939d1`。
+- 160×40 临时空配置 tmux 实拍：主页面 CPU／内存／磁盘／网络／Docker／Caddy 正常渲染；`?` 打开帮助、Esc 关闭；`s` 打开设置、Esc 关闭；`d` 打开 Docker 弹窗，显示 `[过滤]`、`[名称]`、`[CPU]`、`[内存]`、`[状态↑]` 与 `全部`。
+- Docker 实拍：点击 `[过滤]` 输入 `ASTR` 后点 `[应用]`，列表只剩 `astrbot`，范围显示 `过滤 ASTR · 全部 · 总 4`；点击 `[CPU]` 后按钮由 `[CPU↑]` 切到 `[CPU↓]`，重复点击切换升降序；Esc 关闭弹窗。
+- Caddy 实拍：点击 `[配置文件]` 进入只读视图，显示 `53 行 · 只读 · 1–32/53`；点击 `[搜索]` 输入 `LOCALHOST` 并应用后显示 `搜索 "LOCALHOST" 1/2`，跳转到第 24 行且范围变为 `8–39/53`；命中文本带 SGR `1m`、前景 `38;5;16`、背景 `48;5;220` 高亮；`[下一个]` → `2/2`，`[上一个]` → `1/2`，Esc 关闭。
+- 浅色主题实拍：向 `wl` 注入 OSC 11 `#f7f7f5` 后，CPU 标题由深色 `38;5;252`／框线 `38;5;65` 切换为浅色 `38;5;235`／`38;5;25`，正文、暗色与面板框线同时使用浅色色板；`q` 正常退出。
+- 主页面发送 `q` 后 tmux 会话正常退出；两个冒烟会话均使用临时 `XDG_CONFIG_HOME`，未触碰真实配置。
+- `go test -race` 仍受本机 RK3588 39 位用户地址空间限制（ThreadSanitizer `unsupported VMA range`），race 继续由 GitHub Actions 的 amd64 runner 覆盖。
+
+## 2026-12-04 · M46 修复：Docker/Caddy 底行贴底
+
+### 实现
+
+- 问题根因：Docker/Caddy 主卡正文未占满高度时，`finishPanel` 把空行补在最后，导致 Docker「最忙」和 Caddy「文件」行下方多出空白。
+- 新增 `appendListBottom`：列表正文未溢出时保留顶部汇总/列头，把正文最后一行压到面板底边，空行留在正文列表与最后一行之间；溢出滚动行为不变。
+- Docker 仅在有「最忙」明细时启用贴底；Caddy 的「文件」行始终是正文最后一行，未溢出时贴底。
+- 增加短列表回归断言：Docker「最忙」与 Caddy「文件」必须紧贴底边；AGENTS 与 CHANGELOG 同步该显示规则。
+
+### 验证
+
+- `go test -count=1 ./...`：全部测试包通过。
+- `gofmt -l .`、`go mod tidy -diff`、`go vet ./...`、`git diff --check` 均无输出。
+- `CGO_ENABLED=0` 的 `linux/amd64`、`linux/arm64` 构建通过，`file` 均确认静态链接，`ldd` 均为 `not a dynamic executable`。
+- 生成并覆盖安装 `dist/with-linux_0.5.4_arm64.deb`：`dpkg-query` → `0.5.4 arm64 install ok installed`，`wl --version` → `wl 0.5.4`，`dpkg -V with-linux` 无差异；`/usr/bin/wl` 与 `dist/pkg/wl-linux-arm64` SHA-256 同为 `f3bb705aedbfde7a81e1cc030fd6be543610049fde9e4bc56ae0234ac7c5cdd6`，deb SHA-256 为 `55ffb78b15cafb42166b7f488312beba47066d551b88e5c8a27f2fd50839f6dd`。
+- 160×40 已安装版本 tmux 实拍：Docker 第 27 行「最忙」紧邻第 28 行底边，Caddy 第 39 行「文件」紧邻第 40 行底边；`q` 正常退出，临时 `XDG_CONFIG_HOME` 未触碰真实配置。
+
+## 2026-12-04 · M46 补充：Docker/Caddy 固定列头与末行汇总
+
+### 实现
+
+- Docker/Caddy 主卡改为固定三段式：首行列头、中间可滚动列表、最后一行固定汇总。
+  - Docker：`容器 / CPU / 内存 / 状态` → 容器列表 → 总 CPU/内存；移除旧「最忙」末行。
+  - Caddy：`域名 │ 上游` → 域名/上游配对行 → 域名/路由/上游/请求计数；移除旧「文件」末行，主卡不再显示 Caddyfile 路径。
+- 新增 `composeServiceCard` 统一拼接固定列头、可滚动正文与固定末行；`metricFooter` 把多个汇总指标压成不折行的一行。窄屏 Docker 服务摘要同步移除旧「最忙」信息。
+- 修正 Caddy 列头错位：数据行域名/上游前分别有 `· `、`● ` 状态点前缀，列头补同等两格占位；`TestCaddyHeadersAlignWithColumns` 断言列名和内容的视觉起点一致。
+- 容器/域名列表预算改为 `内高 − 2`，固定给列头与末行各一行；内高只剩 1 行时退化为汇总行。
+- 同步 `internal/monitor/view_test.go` 与 `TestWheelOverDockerCardScrollsCard`：滚轮测试窗口改为 `120×15`，保证中间至少有一行容器列表可滚动。
+
+### 验证
+
+- `go test -count=1 ./...`：全部测试包通过。
+- `gofmt -l .`、`go mod tidy -diff`、`go vet ./...`、`git diff --check` 均无输出。
+- `CGO_ENABLED=0` 的 `linux/amd64`、`linux/arm64` 构建通过；`file` 确认静态链接，`ldd` 均为 `not a dynamic executable`。
+- 生成并覆盖安装 `dist/with-linux_0.5.4_arm64.deb`：`dpkg-query` → `0.5.4 arm64 install ok installed`，`wl --version` → `wl 0.5.4`，`dpkg -V with-linux` 无差异。
+- `/usr/bin/wl` 与 `dist/pkg/wl-linux-arm64` SHA-256 同为 `a030be74c82d157e6c6557eb01747c809bb22f209bd4f6d7f0d85e9eb3d0e831`；deb SHA-256 为 `238ad94f3a64ae684ad6867c04a50c8c40f711412b96237f8f1235c6256a5e9f`；工作区与包内 README SHA-256 同为 `2488fdc2831653eaaab77e02fa18e36439c706bbf4314ac76688db12d05939d1`。
+- 160×40 已安装版本 tmux 实拍：Docker 首行 `容器 / CPU / 内存 / 状态`，末行 `CPU … 9%  内存 … 2.0G`；Caddy 首行 `  域名 │   上游` 的列名起点与数据行 `· you.pi`、`● :6185` 的正文起点一致，末行 `域名 4  路由 8  上游 4/4  请求 0`；全屏无「最忙」「文件」或 Caddyfile 路径。100×30 实拍摘要为 `Docker · ● 4/4 运行 · CPU 9% · 内存 2.0G`，同样无「最忙」；两个会话发送 `q` 后均正常退出，临时 `XDG_CONFIG_HOME` 未触碰真实配置。
+- `go test -race` 仍受本机 RK3588 39 位用户地址空间限制，继续由 GitHub Actions 的 amd64 runner 覆盖。

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"image/color"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -24,6 +25,7 @@ import (
 	"github.com/Lifeni/with-linux/internal/meta"
 	"github.com/Lifeni/with-linux/internal/monitor"
 	"github.com/Lifeni/with-linux/internal/settings"
+	"github.com/Lifeni/with-linux/internal/theme"
 )
 
 func TestMain(m *testing.M) {
@@ -702,7 +704,7 @@ func TestMonitorWheelAndResize(t *testing.T) {
 func TestWheelOverDockerCardScrollsCard(t *testing.T) {
 	f := newFakeServices(t)
 	m := primeDocker(t, fakeModel(t, f))
-	m.width, m.height = 120, 12
+	m.width, m.height = 120, 15
 
 	x, y, ok := findPanelPoint(m, monitor.PanelDocker)
 	if !ok {
@@ -795,7 +797,12 @@ func newFakeServices(t *testing.T) *fakeServices {
 		_, _ = w.Write([]byte(`{"Config":{"Tty":true}}`))
 	})
 	dmux.HandleFunc("/v1.56/containers/c1/logs", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte("line one\nline two\nERROR boom\n"))
+		var b strings.Builder
+		for i := 0; i < 60; i++ {
+			fmt.Fprintf(&b, "filler log %02d\n", i)
+		}
+		b.WriteString("line one\nline two\nERROR boom\n")
+		_, _ = w.Write([]byte(b.String()))
 	})
 	dmux.HandleFunc("/v1.56/containers/c1/start", func(w http.ResponseWriter, _ *http.Request) {
 		f.starts.Add(1)
@@ -888,7 +895,19 @@ func primeCaddy(t *testing.T, m Model) Model {
 func runCmd(t *testing.T, m Model, cmd tea.Cmd) Model {
 	t.Helper()
 	for i := 0; i < 3 && cmd != nil; i++ {
-		nm, next := updateModel(m, cmd())
+		msg := cmd()
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, sub := range batch {
+				if sub == nil {
+					continue
+				}
+				nm, _ := updateModel(m, sub())
+				m = nm
+			}
+			cmd = nil
+			continue
+		}
+		nm, next := updateModel(m, msg)
 		m = nm
 		cmd = next
 	}
@@ -1253,7 +1272,7 @@ func TestDockerModalButtonsAndLogs(t *testing.T) {
 	}
 	nm, _ = clickModalLabel(t, m, "[过滤]")
 	m = nm
-	if !m.dockerFiltering {
+	if !m.dockerLogFiltering {
 		t.Fatal("[过滤] 未进入筛选")
 	}
 	m = typeText(m, "error")
@@ -1367,5 +1386,185 @@ func TestNarrowStripClickAndProviderRetry(t *testing.T) {
 	}
 	if cmd == nil {
 		t.Fatal("点 AI 面板没有重试命令")
+	}
+}
+
+func TestHelpOverlayAndInputIsolation(t *testing.T) {
+	m := newTestModel()
+	nm, _ := updateModel(m, keyPress('?'))
+	if nm.modal != modalHelp {
+		t.Fatalf("? 后 modal = %d, want modalHelp", nm.modal)
+	}
+	page := plainPage(nm.modalWindow())
+	for _, want := range []string{"帮助", "主页面", "Docker", "Caddy", "自动", "暂停轮询", "[关闭]"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("帮助浮层缺少 %q：\n%s", want, page)
+		}
+	}
+	nm, _ = updateModel(nm, tea.KeyPressMsg(tea.Key{Code: tea.KeyEsc}))
+	if nm.modal != modalNone {
+		t.Fatalf("Esc 后帮助仍打开：modal=%d", nm.modal)
+	}
+
+	nm, _ = updateModel(m, keyPress('?'))
+	nm = clickOutside(t, nm)
+	if nm.modal != modalNone {
+		t.Fatalf("点帮助外侧后 modal=%d", nm.modal)
+	}
+
+	// 日志过滤输入里的 ? 是文本，不应打开帮助。
+	nm = m
+	nm.modal = modalDocker
+	nm.dockerMode = dockerLogs
+	nm.dockerLogFiltering = true
+	nm, _ = updateModel(nm, keyPress('?'))
+	if nm.modal != modalDocker || !strings.Contains(nm.dockerLogFilterDraft, "?") {
+		t.Fatalf("日志过滤没有把 ? 当文本：modal=%d draft=%q", nm.modal, nm.dockerLogFilterDraft)
+	}
+}
+
+func TestBackgroundColorSwitchesTheme(t *testing.T) {
+	t.Cleanup(func() { applyTheme(true) })
+	m := newTestModel()
+	nm, cmd := updateModel(m, tea.BackgroundColorMsg{Color: color.RGBA{R: 255, G: 255, B: 255, A: 255}})
+	if nm.dark || theme.Current().Dark {
+		t.Fatal("浅色背景没有切到浅色主题")
+	}
+	if cmd == nil {
+		t.Fatal("主题切换后没有请求清屏重绘")
+	}
+	if got := nm.renderTitleBar(); !strings.Contains(got, "38;5;25") {
+		t.Fatalf("浅色标题没有使用深蓝标题色：%q", got)
+	}
+	nm, _ = updateModel(nm, tea.BackgroundColorMsg{Color: color.RGBA{R: 0, G: 0, B: 0, A: 255}})
+	if !nm.dark || !theme.Current().Dark {
+		t.Fatal("深色背景没有恢复深色主题")
+	}
+}
+
+func TestDockerListFilterAndSort(t *testing.T) {
+	f := newFakeServices(t)
+	m := primeDocker(t, fakeModel(t, f))
+	nm, cmd := updateModel(m, keyPress('d'))
+	m = runCmd(t, nm, cmd)
+
+	containers := m.dockerContainers()
+	if len(containers) != 2 || containers[0].Name != "web" {
+		t.Fatalf("默认应按状态把运行中的 web 放前面：%+v", containers)
+	}
+
+	nm, _ = clickModalLabel(t, m, "[过滤]")
+	m = nm
+	if !m.dockerFiltering {
+		t.Fatal("[过滤] 没有进入 Docker 列表过滤输入态")
+	}
+	m = typeText(m, "api")
+	nm, _ = clickModalLabel(t, m, "[应用]")
+	m = nm
+	containers = m.dockerContainers()
+	if len(containers) != 1 || containers[0].Name != "api" {
+		t.Fatalf("过滤 api 后列表 = %+v", containers)
+	}
+	if c, ok := m.dockerSelected(); !ok || c.Name != "api" {
+		t.Fatalf("过滤后选中容器 = %+v/%v, want api", c, ok)
+	}
+
+	// 重新打开会清空过滤与会话内排序。
+	nm, _ = updateModel(m, tea.KeyPressMsg(tea.Key{Code: tea.KeyEsc}))
+	m = nm
+	nm, cmd = updateModel(m, keyPress('d'))
+	m = runCmd(t, nm, cmd)
+	nm, _ = clickModalLabel(t, m, "[名称")
+	m = nm
+	containers = m.dockerContainers()
+	if containers[0].Name != "api" {
+		t.Fatalf("名称升序应以 api 开头：%+v", containers)
+	}
+	nm, _ = clickModalLabel(t, m, "[名称")
+	m = nm
+	containers = m.dockerContainers()
+	if containers[0].Name != "web" {
+		t.Fatalf("再次点名称应切换为降序：%+v", containers)
+	}
+	nm, _ = clickModalLabel(t, m, "[内存")
+	m = nm
+	if m.dockerSort != dockerSortMem || m.dockerSortDesc {
+		t.Fatalf("点内存应切到内存升序，got key=%d desc=%v", m.dockerSort, m.dockerSortDesc)
+	}
+	containers = m.dockerContainers()
+	if !containers[0].HasStats {
+		t.Fatalf("内存排序应把有统计的容器排在前面：%+v", containers)
+	}
+}
+
+func TestCaddyConfigSearchAndScrollIndicators(t *testing.T) {
+	f := newFakeServices(t)
+	m := primeCaddy(t, fakeModel(t, f))
+	nm, cmd := updateModel(m, keyPress('c'))
+	m = runCmd(t, nm, cmd)
+	nm, cmd = clickModalLabel(t, m, "[配置文件]")
+	m = runCmdOnce(t, nm, cmd)
+	page := plainPage(m.modalWindow())
+	if !strings.Contains(page, "1–22/63") {
+		t.Fatalf("Caddy 配置视图没有显示可见行范围：\n%s", page)
+	}
+
+	nm, _ = clickModalLabel(t, m, "[搜索]")
+	m = nm
+	if !m.caddySearching {
+		t.Fatal("[搜索] 没有进入输入态")
+	}
+	m = typeText(m, "?")
+	if !strings.Contains(m.caddySearchDraft, "?") || m.modal != modalCaddy {
+		t.Fatalf("Caddy 搜索没有把 ? 当文本：draft=%q modal=%d", m.caddySearchDraft, m.modal)
+	}
+	for range m.caddySearchDraft {
+		nm, _ = updateModel(m, tea.KeyPressMsg(tea.Key{Code: tea.KeyBackspace}))
+		m = nm
+	}
+	m = typeText(m, "filler 50")
+	nm, _ = clickModalLabel(t, m, "[应用]")
+	m = nm
+	if m.caddySearch != "filler 50" || m.caddySearchHit != 0 {
+		t.Fatalf("搜索应用后 query=%q hit=%d", m.caddySearch, m.caddySearchHit)
+	}
+	if matches := m.caddySearchMatches(); len(matches) != 1 || matches[0] != 52 {
+		t.Fatalf("filler 50 命中行 = %v, want [52]", matches)
+	}
+	if m.caddyConfigScroll == 0 {
+		t.Fatal("搜索命中后没有把视口跳到匹配行")
+	}
+	page = plainPage(m.modalWindow())
+	if !strings.Contains(page, "搜索 \"filler 50\" 1/1") {
+		t.Fatalf("没有显示搜索命中计数：\n%s", page)
+	}
+	foundHighlight := false
+	for _, line := range m.modalWindow() {
+		if strings.Contains(plain(line), "filler 50") && strings.Contains(line, "48;5;220") {
+			foundHighlight = true
+			break
+		}
+	}
+	if !foundHighlight {
+		t.Fatalf("匹配文本没有高亮：\n%s", page)
+	}
+}
+
+func TestDockerScrollIndicators(t *testing.T) {
+	f := newFakeServices(t)
+	m := primeDocker(t, fakeModel(t, f))
+	m.height = 17
+	nm, cmd := updateModel(m, keyPress('d'))
+	m = runCmd(t, nm, cmd)
+	if page := plainPage(m.modalWindow()); !strings.Contains(page, "1/2") {
+		t.Fatalf("Docker 列表没有显示可见/总数：\n%s", page)
+	}
+
+	m.height = 30
+	nm, cmd = clickModalLabel(t, m, "[日志]")
+	m = runCmdOnce(t, nm, cmd)
+	page := plainPage(m.modalWindow())
+	if !strings.Contains(page, "/63") {
+		t.Fatalf("Docker 日志没有显示行范围：\n%s", page)
 	}
 }

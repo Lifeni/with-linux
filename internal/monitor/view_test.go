@@ -840,6 +840,24 @@ func TestDockerCaddySummaryDegradation(t *testing.T) {
 	}
 }
 
+func TestDockerSummaryDropsLegacyBusiestLine(t *testing.T) {
+	m := testModel(t, false, false)
+	m.dockerLoaded = true
+	m.dockerSnap = docker.Snapshot{
+		Running: 1, Total: 1, CPUPercent: 12, MemUsage: 100,
+		Containers: []docker.Container{{Name: "web", Running: true, HasCPU: true, CPUPercent: 12}},
+	}
+	line := plain(m.dockerSummary(100))
+	if strings.Contains(line, "最忙") {
+		t.Fatalf("窄屏 Docker 摘要不应保留旧「最忙」信息：%q", line)
+	}
+	for _, want := range []string{"Docker", "1/1", "CPU", "12%", "内存"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("窄屏 Docker 摘要缺少 %q：%q", want, line)
+		}
+	}
+}
+
 func TestWideNetworkSpansBottomWhenAINone(t *testing.T) {
 	none := testModel(t, false, false)
 	pl := grid.Solve(WideLayoutWidth, 28, none.tree(WideLayoutWidth))
@@ -993,7 +1011,7 @@ func TestWideNetworkUsesFullWidthStatsRow(t *testing.T) {
 	}
 }
 
-func TestDockerHeaderOnlyWhenTall(t *testing.T) {
+func TestDockerHeaderFirstAndTotalsLast(t *testing.T) {
 	m := testModel(t, false, false)
 	m.dockerLoaded = true
 	m.dockerSnap = docker.Snapshot{
@@ -1003,41 +1021,25 @@ func TestDockerHeaderOnlyWhenTall(t *testing.T) {
 	tallLines := strings.Split(plainPage(m.dockerPanel(50, 12)), "\n")
 	tall := strings.Join(tallLines, "\n")
 	for _, want := range []string{"容器", "CPU", "内存", "状态"} {
-		if !strings.Contains(tall, want) {
-			t.Errorf("高 Docker 卡缺少列头 %q：\n%s", want, tall)
+		if !strings.Contains(tallLines[1], want) {
+			t.Errorf("Docker 卡首行缺少列名 %q：\n%s", want, tall)
 		}
 	}
-	if !strings.Contains(tallLines[1], "CPU") || !strings.Contains(tallLines[1], "5%") ||
-		!strings.Contains(tallLines[1], "内存") || !strings.Contains(tallLines[1], "100B") {
-		t.Errorf("CPU/内存总量不在内容首行：%q", tallLines[1])
+	last := tallLines[len(tallLines)-2]
+	if !strings.Contains(last, "CPU") || !strings.Contains(last, "5%") ||
+		!strings.Contains(last, "内存") || !strings.Contains(last, "100B") {
+		t.Errorf("CPU/内存总量不在面板末行：%q", last)
 	}
-	if strings.Contains(tall, "点击管理") {
-		t.Errorf("Docker 卡不该再显示管理提示：\n%s", tall)
+	if strings.Contains(tall, "最忙") || strings.Contains(tall, "点击管理") {
+		t.Errorf("Docker 卡不应再显示最忙或管理提示：\n%s", tall)
 	}
-	short := plainPage(m.dockerPanel(50, 10))
-	if strings.Contains(short, "状态") {
-		t.Errorf("矮 Docker 卡不该挤列头：\n%s", short)
+	shortLines := strings.Split(plainPage(m.dockerPanel(50, 10)), "\n")
+	if !strings.Contains(shortLines[1], "状态") {
+		t.Errorf("Docker 卡变矮后仍应保留首行列名：\n%s", strings.Join(shortLines, "\n"))
 	}
-}
-
-func TestDockerPanelUsesLastRowForContainer(t *testing.T) {
-	m := testModel(t, false, false)
-	m.dockerLoaded = true
-	containers := make([]docker.Container, 8)
-	for i := range containers {
-		containers[i] = docker.Container{
-			ID: fmt.Sprintf("c%d", i+1), Name: fmt.Sprintf("container-%d", i+1),
-			State: "running", Running: true, HasStats: true, HasCPU: true,
-			CPUPercent: float64(i), MemUsage: uint64(i+1) << 20,
-		}
-	}
-	m.dockerSnap = docker.Snapshot{
-		Containers: containers, Running: len(containers), Total: len(containers),
-	}
-
-	page := plainPage(m.dockerPanel(50, 12))
-	if !strings.Contains(page, "container-8") {
-		t.Fatalf("8 个容器时最后一行不该留空，第 8 个容器应当显示：\n%s", page)
+	tinyLines := strings.Split(plainPage(m.dockerPanel(50, 3)), "\n")
+	if !strings.Contains(tinyLines[1], "CPU") || strings.Contains(tinyLines[1], "容器") {
+		t.Errorf("高度仅剩 1 行内高时应退化为汇总行：%q", tinyLines[1])
 	}
 }
 
@@ -1062,7 +1064,7 @@ func TestDockerPanelScrollsContainerList(t *testing.T) {
 	}
 	m.dockerScroll = 5
 	scrolled := plainPage(m.dockerPanel(50, 10))
-	if strings.Contains(scrolled, "svc-01") || !strings.Contains(scrolled, "svc-06") || !strings.Contains(scrolled, "svc-12") {
+	if strings.Contains(scrolled, "svc-01") || !strings.Contains(scrolled, "svc-06") || strings.Contains(scrolled, "svc-12") {
 		t.Fatalf("Docker 列表向下滚动不对：\n%s", scrolled)
 	}
 	rawMid := strings.Join(m.dockerPanel(50, 10), "\n")
@@ -1071,8 +1073,12 @@ func TestDockerPanelScrollsContainerList(t *testing.T) {
 	}
 	m.dockerScroll = 100
 	end := plainPage(m.dockerPanel(50, 10))
-	if !strings.Contains(end, "svc-12") || !strings.Contains(end, "最忙") {
-		t.Fatalf("Docker 列表末端应显示最后容器与最忙明细：\n%s", end)
+	if !strings.Contains(end, "svc-12") || strings.Contains(end, "最忙") {
+		t.Fatalf("Docker 列表末端应显示最后容器且不再显示最忙：\n%s", end)
+	}
+	endLines := strings.Split(end, "\n")
+	if last := endLines[len(endLines)-2]; !strings.Contains(last, "CPU") || !strings.Contains(last, "内存") {
+		t.Fatalf("Docker 末行应固定为 CPU/内存汇总：%q", last)
 	}
 }
 
@@ -1082,7 +1088,7 @@ func TestDockerShortListKeepsOriginalColors(t *testing.T) {
 	for i := 1; i <= 4; i++ {
 		m.dockerSnap.Containers = append(m.dockerSnap.Containers, docker.Container{
 			ID: fmt.Sprintf("c%d", i), Name: fmt.Sprintf("svc-%02d", i),
-			State: "running", Running: true, HasStats: true,
+			State: "running", Running: true, HasStats: true, HasCPU: true, CPUPercent: float64(i),
 		})
 	}
 	m.dockerSnap.Running = len(m.dockerSnap.Containers)
@@ -1095,6 +1101,10 @@ func TestDockerShortListKeepsOriginalColors(t *testing.T) {
 			t.Errorf("Docker 短列表第 %d 行没有隐藏内容，应保留原始绿色：%q", i, line)
 		}
 	}
+	if strings.Contains(plainPage(m.dockerPanel(50, 12)), "最忙") {
+		t.Error("Docker 主卡不应再显示最忙行")
+	}
+	assertLastPanelRowFlush(t, m.dockerPanel(50, 12), "内存")
 }
 
 func TestCaddyPanelScrollsDomainRows(t *testing.T) {
@@ -1113,6 +1123,10 @@ func TestCaddyPanelScrollsDomainRows(t *testing.T) {
 	if !strings.Contains(top, "domain-01.example") || strings.Contains(top, "domain-06.example") || strings.Contains(top, "API") {
 		t.Fatalf("Caddy 列表顶部视口不对：\n%s", top)
 	}
+	topLines := strings.Split(top, "\n")
+	if !strings.Contains(topLines[1], "域名") || !strings.Contains(topLines[1], "上游") {
+		t.Fatalf("Caddy 首行应为域名/上游列名：%q", topLines[1])
+	}
 	m.caddyScroll = 5
 	scrolled := plainPage(m.caddyPanel(50, 8))
 	if strings.Contains(scrolled, "domain-01.example") || !strings.Contains(scrolled, "domain-06.example") {
@@ -1124,12 +1138,60 @@ func TestCaddyPanelScrollsDomainRows(t *testing.T) {
 	}
 	m.caddyScroll = 100
 	end := plainPage(m.caddyPanel(50, 8))
-	if !strings.Contains(end, "domain-10.example") ||
-		!strings.Contains(end, "文件") || !strings.Contains(end, "/tmp/Caddyfile") {
-		t.Fatalf("Caddy 列表末端应显示配置文件：\n%s", end)
+	if !strings.Contains(end, "domain-10.example") || strings.Contains(end, "文件") || strings.Contains(end, "/tmp/Caddyfile") {
+		t.Fatalf("Caddy 列表末端应显示最后域名且不再显示文件行：\n%s", end)
+	}
+	endLines := strings.Split(end, "\n")
+	if last := endLines[len(endLines)-2]; !strings.Contains(last, "路由") || !strings.Contains(last, "请求") {
+		t.Fatalf("Caddy 末行应固定为计数汇总：%q", last)
 	}
 	if strings.Contains(end, "API") || strings.Contains(end, "http://127.0.0.1:2019") {
 		t.Fatalf("Caddy 主卡不应显示 API 行：\n%s", end)
+	}
+}
+
+func TestCaddyHeadersAlignWithColumns(t *testing.T) {
+	m := testModel(t, false, false)
+	m.caddyLoaded = true
+	m.caddySnap = caddy.Snapshot{
+		Reachable: true,
+		Domains:   []string{"a.example", "b.example"},
+		Upstreams: []caddy.Upstream{{Address: "app:3000"}, {Address: "app:3001"}},
+	}
+	lines := strings.Split(plainPage(m.caddyPanel(50, 8)), "\n")
+	if len(lines) < 4 {
+		t.Fatalf("Caddy 面板高度不足：\n%s", strings.Join(lines, "\n"))
+	}
+	header := lines[1]
+	row := ""
+	for _, line := range lines[2:] {
+		if strings.Contains(line, "a.example") {
+			row = line
+			break
+		}
+	}
+	if row == "" {
+		t.Fatalf("Caddy 面板找不到第一条域名：\n%s", strings.Join(lines, "\n"))
+	}
+	columnPos := func(line, needle string) int {
+		i := strings.Index(line, needle)
+		if i < 0 {
+			return -1
+		}
+		return lipgloss.Width(line[:i])
+	}
+	for _, tt := range []struct {
+		name, header, row string
+	}{
+		{"域名", "域名", "a.example"},
+		{"上游", "上游", ":3000"},
+	} {
+		headerPos := columnPos(header, tt.header)
+		rowPos := columnPos(row, tt.row)
+		if headerPos < 0 || rowPos < 0 || headerPos != rowPos {
+			t.Errorf("Caddy 列头 %q 起点 %d，内容 %q 起点 %d，应一致：\n%s",
+				tt.header, headerPos, tt.row, rowPos, strings.Join(lines, "\n"))
+		}
 	}
 }
 
@@ -1149,8 +1211,13 @@ func TestCaddyShortListKeepsOriginalColors(t *testing.T) {
 	if strings.Contains(page, "API") || strings.Contains(page, "http://127.0.0.1:2019") {
 		t.Errorf("Caddy 主卡不应显示 API 行：\n%s", page)
 	}
-	if !strings.Contains(page, "文件") || !strings.Contains(page, "/tmp/Caddyfile") {
-		t.Errorf("Caddy 主卡仍应显示配置文件行：\n%s", page)
+	if strings.Contains(page, "文件") || strings.Contains(page, "/tmp/Caddyfile") {
+		t.Errorf("Caddy 主卡不再显示配置文件行：\n%s", page)
+	}
+	for _, want := range []string{"域名", "上游", "路由", "请求"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("Caddy 主卡缺少列名或末行计数 %q：\n%s", want, page)
+		}
 	}
 	for i := 0; i < 4; i++ {
 		needle := fmt.Sprintf("domain-%02d.example", i+1)
@@ -1158,6 +1225,20 @@ func TestCaddyShortListKeepsOriginalColors(t *testing.T) {
 		if !strings.Contains(line, "38;5;40") {
 			t.Errorf("Caddy 短列表第 %d 行没有隐藏内容，应保留原始绿色：%q", i, line)
 		}
+	}
+	assertLastPanelRowFlush(t, m.caddyPanel(50, 12), "请求")
+}
+
+func assertLastPanelRowFlush(t *testing.T, lines []string, needle string) {
+	t.Helper()
+	if len(lines) < 3 {
+		t.Fatalf("面板高度不足：%d", len(lines))
+	}
+	if last := plain(lines[len(lines)-2]); !strings.Contains(last, needle) {
+		t.Fatalf("面板最后一行正文应包含 %q：\n%s", needle, plainPage(lines))
+	}
+	if bottom := strings.TrimSpace(plain(lines[len(lines)-1])); !strings.HasPrefix(bottom, "╰") || !strings.HasSuffix(bottom, "╯") {
+		t.Fatalf("面板正文最后一行没有贴着底边：%q", bottom)
 	}
 }
 
