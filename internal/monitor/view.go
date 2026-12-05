@@ -24,7 +24,7 @@ const (
 	netMinScale = 1024 // 网络 1 KiB/s
 	ioMinScale  = 1024 // 磁盘读写 1 KiB/s
 
-	// WideLayoutWidth 以上用 btop 式四栏上排 + 两栏下排；窄屏回退旧两栏 + 2 行服务条。
+	// WideLayoutWidth 以上用右侧纵向服务栏；窄屏把服务卡放到主区下方的整行。
 	WideLayoutWidth = 120
 )
 
@@ -37,10 +37,12 @@ const (
 	splitWideRight   = "wide.right"
 	splitWideUsage   = "wide.usage"
 	splitNarrowRoot  = "narrow.root"
+	splitNarrowBody  = "narrow.body"
 	splitNarrowMain  = "narrow.main"
 	splitNarrowLeft  = "narrow.left"
 	splitNarrowRight = "narrow.right"
 	splitNarrowUsage = "narrow.usage"
+	splitNarrowCards = "narrow.cards"
 )
 
 // layoutShareKeys 是允许持久化的稳定分隔键；未知键不会被渲染或写回。
@@ -52,18 +54,20 @@ var layoutShareKeys = map[string]struct{}{
 	splitWideRight:   {},
 	splitWideUsage:   {},
 	splitNarrowRoot:  {},
+	splitNarrowBody:  {},
 	splitNarrowMain:  {},
 	splitNarrowLeft:  {},
 	splitNarrowRight: {},
 	splitNarrowUsage: {},
+	splitNarrowCards: {},
 }
 
 // 面板的三个高度：MinH 完整形态、FloorH 退化成「标题＋1 行数值」、
 // WantH 够用即可（用量面板 5 行就到顶，多分的高度还给别的块）。
 var (
-	panelCPU = grid.Panel{ID: PanelCPU, MinH: 7, FloorH: 3, Weight: 3, WantH: 10}
-	// 宽屏给 CPU 更高的下限，保证核心子线框能画出来；窄屏沿用 panelCPU。
+	// 宽屏给 CPU 更高的下限，保证核心子线框能画出来。
 	panelCPUWide  = grid.Panel{ID: PanelCPU, MinH: 10, FloorH: 3, Weight: 3, WantH: 12}
+	panelCPU      = grid.Panel{ID: PanelCPU, MinH: 7, FloorH: 3, Weight: 3, WantH: 10}
 	panelMem      = grid.Panel{ID: PanelMem, MinH: 8, FloorH: 3, Weight: 3, WantH: 10}
 	panelNet      = grid.Panel{ID: PanelNet, MinH: 7, FloorH: 3, Weight: 3, WantH: 10}
 	panelDisk     = grid.Panel{ID: PanelDisk, MinH: 8, FloorH: 3, Weight: 3, WantH: 10}
@@ -71,6 +75,14 @@ var (
 	panelCaddy    = grid.Panel{ID: PanelCaddy, MinH: 7, FloorH: 3, Weight: 3, WantH: 10}
 	panelOpenCode = grid.Panel{ID: PanelOpenCode, MinH: 5, FloorH: 3, Weight: 2, WantH: 5}
 	panelCmdCode  = grid.Panel{ID: PanelCmdCode, MinH: 5, FloorH: 3, Weight: 2, WantH: 5}
+
+	// 窄屏整页可滚动，给历史图和明细留出完整高度；内存/磁盘保证 6 行曲线。
+	panelCPUNarrow    = grid.Panel{ID: PanelCPU, MinH: 20, FloorH: 3, Weight: 4, WantH: 20}
+	panelMemNarrow    = grid.Panel{ID: PanelMem, MinH: 12, FloorH: 3, Weight: 3, WantH: 14}
+	panelNetNarrow    = grid.Panel{ID: PanelNet, MinH: 12, FloorH: 3, Weight: 3, WantH: 14}
+	panelDiskNarrow   = grid.Panel{ID: PanelDisk, MinH: 12, FloorH: 3, Weight: 3, WantH: 14}
+	panelDockerNarrow = grid.Panel{ID: PanelDocker, MinH: 8, FloorH: 3, Weight: 3, WantH: 10}
+	panelCaddyNarrow  = grid.Panel{ID: PanelCaddy, MinH: 8, FloorH: 3, Weight: 3, WantH: 10}
 )
 
 // 面板线框主题（2026-10-21 对照 btop 1.2.13）：btop 每个盒子用不同颜色的细框，
@@ -149,25 +161,8 @@ func (m Model) Lines(width, height int) []string {
 	if !m.hasVisiblePanels() {
 		return messageLines(width, height, "所有面板已隐藏 · 点 [ 设置 ] 显示")
 	}
-	if width >= WideLayoutWidth {
-		pl, dividers, gridH := m.resolveGrid(width, height)
-		if pl == nil {
-			return chart.ClampLines(m.compactLines(width), width)
-		}
-		out := m.compose(width, gridH, pl)
-		return m.highlightDivider(out, width, gridH, dividers)
-	}
-
-	// 窄屏：旧两栏 + 底部两行服务摘要条；网格高度先扣掉摘要条。
-	strip := m.serviceStrip(width)
-	gridH := height - len(strip)
-	if gridH <= 0 {
-		if len(strip) > 0 {
-			return chart.ClampLines(strip[:min(len(strip), height)], width)
-		}
-		return chart.ClampLines(m.compactLines(width), width)
-	}
-	pl, dividers := grid.Resolve(width, gridH, m.tree(width))
+	layoutH := m.LayoutHeight(width, height)
+	pl, dividers, gridH := m.resolveGrid(width, layoutH)
 	if pl == nil {
 		return chart.ClampLines(m.compactLines(width), width)
 	}
@@ -175,14 +170,24 @@ func (m Model) Lines(width, height int) []string {
 	if len(pl) == 0 {
 		out = messageLines(width, gridH, "系统面板已隐藏")
 	}
-	out = m.highlightDivider(out, width, gridH, dividers)
-	out = append(out, strip...)
-	return out[:min(len(out), height)]
+	return m.highlightDivider(out, width, gridH, dividers)
+}
+
+// LayoutHeight 是系统状态页实际需要渲染的高度。宽屏仍铺满一屏；
+// 窄屏至少给每块面板完整下限，超出一屏时由框架纵向滚动。
+func (m Model) LayoutHeight(width, height int) int {
+	if width <= 0 || height <= 0 {
+		return max(height, 0)
+	}
+	if width >= WideLayoutWidth || !m.hasVisiblePanels() {
+		return height
+	}
+	return max(height, grid.MinHeight(width, m.tree(width)))
 }
 
 // tree 是系统状态页的布局树。
 // 宽 ≥120：CPU 整行；下半区按 3:2 分栏，左侧内存/磁盘＋整行网络，右侧 AI/Docker/Caddy。
-// 窄屏：保持旧两栏；Docker/Caddy 只出现在底部摘要条里。
+// 窄屏：CPU 整行；主区保持两栏；Docker/Caddy 作为完整卡片并排放在主区下方。
 func (m Model) tree(width int) grid.Node {
 	if width >= WideLayoutWidth {
 		return m.wideTree(width)
@@ -254,45 +259,12 @@ func (m Model) wideTree(width int) grid.Node {
 }
 
 func (m Model) narrowTree() grid.Node {
-	var left []grid.Node
-	if m.PanelVisible(PanelMem) {
-		left = append(left, grid.Leaf(panelMem))
-	}
-	if m.PanelVisible(PanelDisk) {
-		left = append(left, grid.Leaf(panelDisk))
-	}
-	var right []grid.Node
-	if m.PanelVisible(PanelNet) {
-		right = append(right, grid.Leaf(panelNet))
-	}
-	if usage, ok := m.usageNode(splitNarrowUsage); ok {
-		right = append(right, usage)
-	}
-
-	var bottom grid.Node
-	hasBottom := false
-	switch {
-	case len(left) > 0 && len(right) > 0:
-		bottom = m.keyedNode(
-			grid.Row(
-				m.keyedNode(grid.Col(left...), splitNarrowLeft, len(left)),
-				m.keyedNode(grid.Col(right...), splitNarrowRight, len(right)),
-			),
-			splitNarrowMain, 2,
-		).WithWeight(4)
-		hasBottom = true
-	case len(left) > 0:
-		bottom, hasBottom = m.keyedNode(grid.Col(left...), splitNarrowLeft, len(left)), true
-	case len(right) > 0:
-		bottom, hasBottom = m.keyedNode(grid.Col(right...), splitNarrowRight, len(right)), true
-	}
-
 	var root []grid.Node
 	if m.PanelVisible(PanelCPU) {
-		root = append(root, grid.Leaf(panelCPU).WithWeight(3))
+		root = append(root, grid.Leaf(panelCPUNarrow).WithWeight(4))
 	}
-	if hasBottom {
-		root = append(root, bottom.WithWeight(4))
+	if body, ok := m.narrowBody(); ok {
+		root = append(root, body.WithWeight(4))
 	}
 	switch len(root) {
 	case 0:
@@ -302,6 +274,71 @@ func (m Model) narrowTree() grid.Node {
 	default:
 		return m.keyedNode(grid.Col(root...), splitNarrowRoot, len(root))
 	}
+}
+
+func (m Model) narrowBody() (grid.Node, bool) {
+	var nodes []grid.Node
+	if main, ok := m.narrowMain(); ok {
+		nodes = append(nodes, main.WithWeight(4))
+	}
+	if cards, ok := m.serviceCardsNode(); ok {
+		nodes = append(nodes, cards.WithWeight(3))
+	}
+	switch len(nodes) {
+	case 0:
+		return grid.Node{}, false
+	case 1:
+		return nodes[0], true
+	default:
+		return m.keyedNode(grid.Col(nodes...), splitNarrowBody, len(nodes)), true
+	}
+}
+
+func (m Model) narrowMain() (grid.Node, bool) {
+	var left []grid.Node
+	if m.PanelVisible(PanelMem) {
+		left = append(left, grid.Leaf(panelMemNarrow))
+	}
+	if m.PanelVisible(PanelDisk) {
+		left = append(left, grid.Leaf(panelDiskNarrow))
+	}
+	var right []grid.Node
+	if m.PanelVisible(PanelNet) {
+		right = append(right, grid.Leaf(panelNetNarrow))
+	}
+	if usage, ok := m.usageNode(splitNarrowUsage); ok {
+		right = append(right, usage)
+	}
+
+	switch {
+	case len(left) > 0 && len(right) > 0:
+		return m.keyedNode(
+			grid.Row(
+				m.keyedNode(grid.Col(left...), splitNarrowLeft, len(left)),
+				m.keyedNode(grid.Col(right...), splitNarrowRight, len(right)),
+			),
+			splitNarrowMain, 2,
+		), true
+	case len(left) > 0:
+		return m.keyedNode(grid.Col(left...), splitNarrowLeft, len(left)), true
+	case len(right) > 0:
+		return m.keyedNode(grid.Col(right...), splitNarrowRight, len(right)), true
+	}
+	return grid.Node{}, false
+}
+
+func (m Model) serviceCardsNode() (grid.Node, bool) {
+	var nodes []grid.Node
+	if m.PanelVisible(PanelDocker) {
+		nodes = append(nodes, grid.Leaf(panelDockerNarrow))
+	}
+	if m.PanelVisible(PanelCaddy) {
+		nodes = append(nodes, grid.Leaf(panelCaddyNarrow))
+	}
+	if len(nodes) == 0 {
+		return grid.Node{}, false
+	}
+	return m.keyedNode(grid.Row(nodes...), splitNarrowCards, len(nodes)), true
 }
 
 func (m Model) memDiskNode(key string) (grid.Node, bool) {
@@ -391,62 +428,12 @@ func (m Model) hasVisiblePanels() bool {
 	return false
 }
 
-// serviceStrip 是窄屏底部的两行无框摘要；宽屏返回 nil（状态卡已在网格里）。
-func (m Model) serviceStrip(width int) []string {
-	if width >= WideLayoutWidth {
-		return nil
-	}
-	var lines []string
-	if m.PanelVisible(PanelDocker) {
-		lines = append(lines, m.dockerSummary(width))
-	}
-	if m.PanelVisible(PanelCaddy) {
-		lines = append(lines, m.caddySummary(width))
-	}
-	for i := range lines {
-		lines[i] = chart.PadTo(chart.ClampTo(lines[i], width), width)
-	}
-	return lines
-}
-
-func (m Model) serviceStripCount() int {
-	n := 0
-	if m.PanelVisible(PanelDocker) {
-		n++
-	}
-	if m.PanelVisible(PanelCaddy) {
-		n++
-	}
-	return n
-}
-
-func (m Model) servicePanelAt(index int) string {
-	if index < 0 {
-		return ""
-	}
-	i := 0
-	for _, id := range []string{PanelDocker, PanelCaddy} {
-		if !m.PanelVisible(id) {
-			continue
-		}
-		if i == index {
-			return id
-		}
-		i++
-	}
-	return ""
-}
-
 func (m Model) resolveGrid(width, height int) ([]grid.Placement, []grid.Divider, int) {
-	gridH := height
-	if width < WideLayoutWidth {
-		gridH -= m.serviceStripCount()
+	if width <= 0 || height <= 0 {
+		return nil, nil, height
 	}
-	if width <= 0 || gridH <= 0 {
-		return nil, nil, gridH
-	}
-	pl, dividers := grid.Resolve(width, gridH, m.tree(width))
-	return pl, dividers, gridH
+	pl, dividers := grid.Resolve(width, height, m.tree(width))
+	return pl, dividers, height
 }
 
 type dividerRef struct {
@@ -649,15 +636,12 @@ func abs(v int) int {
 	return v
 }
 
-// HitPanel 把系统状态页内容坐标映射到面板 ID；只覆盖图表/摘要条模式。
+// HitPanel 把系统状态页内容坐标映射到面板 ID。
 func (m Model) HitPanel(x, y, width, height int) string {
 	if width <= 0 || height <= 0 || x < 0 || y < 0 || x >= width {
 		return ""
 	}
-	pl, _, gridH := m.resolveGrid(width, height)
-	if width < WideLayoutWidth && y >= gridH {
-		return m.servicePanelAt(y - gridH)
-	}
+	pl, _, _ := m.resolveGrid(width, height)
 	if pl == nil {
 		return ""
 	}
@@ -704,7 +688,7 @@ func (m Model) HitService(x, y, width, height int) string {
 }
 
 func (m Model) panelRect(id string, width, height int) (grid.Rect, bool) {
-	if width < WideLayoutWidth || width <= 0 || height <= 0 {
+	if width <= 0 || height <= 0 {
 		return grid.Rect{}, false
 	}
 	pl, _, _ := m.resolveGrid(width, height)
@@ -716,7 +700,7 @@ func (m Model) panelRect(id string, width, height int) (grid.Rect, bool) {
 	return grid.Rect{}, false
 }
 
-// ScrollPanel 只滚动宽屏 Docker/Caddy 卡内正文；delta>0 向下。页面的通用滚动由 app 处理。
+// ScrollPanel 只滚动 Docker/Caddy 卡内正文；delta>0 向下。页面的通用滚动由 app 处理。
 func (m Model) ScrollPanel(id string, delta, width, height int) Model {
 	r, ok := m.panelRect(id, width, height)
 	if !ok || delta == 0 {
@@ -1239,22 +1223,29 @@ func (m Model) cpuPanel(w, h int) []string {
 	}
 	// 宽屏：左边上下镜像面积图，右边「用量条 ＋ 两列多核 ＋ 温度/负载」。
 	// 高度够时把右栏包进「核心」子线框，和 btop 的多核区域一致。
-	if gw, dw, ok := splitColumns(innerW, 46, 20); ok {
-		// 历史曲线用固定颜色：不能因为当前占用跨过阈值就把过去两分钟整段换色。
-		slots := historySlots(gw)
-		graph := chart.FillMirror(tailHist(m.hist.cpu.all(), slots), tailHist(m.hist.coreMax.all(), slots), slots, gw, innerH,
-			100, 100, chart.SeriesBlue, chart.SeriesCyan)
-		if innerH >= 8 && dw >= 24 {
-			detail := m.cpuDetailRows(dw-4, innerH-2)
-			border, titleStyle := frameTheme("核心")
-			if box := chart.FrameColored("核心", "", detail, dw, innerH, border, titleStyle); box != nil {
-				return framed(title, value, zipColumns(graph, box, gw, dw, innerH), w, h)
+	if w >= WideLayoutWidth {
+		if gw, dw, ok := splitColumns(innerW, 46, 20); ok {
+			// 历史曲线用固定颜色：不能因为当前占用跨过阈值就把过去两分钟整段换色。
+			step, slots := chart.SampleWindow(gw*2, HistoryLen)
+			graph := chart.FillMirrorStep(tailHist(m.hist.cpu.all(), slots), tailHist(m.hist.coreMax.all(), slots), step, gw, innerH,
+				100, 100, chart.SeriesBlue, chart.SeriesCyan)
+			if innerH >= 8 && dw >= 24 {
+				detail := m.cpuDetailRows(dw-4, innerH-2)
+				border, titleStyle := frameTheme("核心")
+				if box := chart.FrameColored("核心", "", detail, dw, innerH, border, titleStyle); box != nil {
+					return framed(title, value, zipColumns(graph, box, gw, dw, innerH), w, h)
+				}
 			}
+			return framed(title, value, zipColumnsBar(graph, m.cpuDetailRows(dw, innerH), gw, dw, innerH), w, h)
 		}
-		return framed(title, value, zipColumnsBar(graph, m.cpuDetailRows(dw, innerH), gw, dw, innerH), w, h)
 	}
 
 	// 窄屏：图在上、两列多核在中、温度/负载在下
+	narrowValue := value
+	if cpu.HasData {
+		narrowValue = "用量 " + chart.Pct(cpu.Total) + " · " + narrowValue
+	}
+	narrowTitle := m.cpuTitle(narrowValue, w)
 	stats := m.cpuStatsRows(innerW)
 	statsRows := len(stats)
 	coreLines, hidden := m.coreColumns(innerW, max(innerH-1-statsRows, 0))
@@ -1272,8 +1263,8 @@ func (m Model) cpuPanel(w, h int) []string {
 	}
 	lines := make([]string, 0, innerH)
 	if canvasH > 0 {
-		slots := historySlots(innerW)
-		lines = append(lines, chart.FillMirror(tailHist(m.hist.cpu.all(), slots), tailHist(m.hist.coreMax.all(), slots), slots, innerW, canvasH,
+		step, slots := chart.SampleWindow(innerW*2, HistoryLen)
+		lines = append(lines, chart.FillMirrorStep(tailHist(m.hist.cpu.all(), slots), tailHist(m.hist.coreMax.all(), slots), step, innerW, canvasH,
 			100, 100, chart.SeriesBlue, chart.SeriesCyan)...)
 	}
 	lines = append(lines, coreLines...)
@@ -1281,7 +1272,7 @@ func (m Model) cpuPanel(w, h int) []string {
 		lines = append(lines, centerPanelMessages(innerW, 1, chart.Dim.Render(note))...)
 	}
 	lines = append(lines, stats...)
-	return framed(title, value, lines, w, h)
+	return framed(narrowTitle, narrowValue, lines, w, h)
 }
 
 // cpuExpandedPanel 给放大态更多细节：左图右核，右栏每核用多行历史图填满高度，
@@ -1302,8 +1293,8 @@ func (m Model) cpuExpandedPanel(w, h int) []string {
 	if !ok {
 		return m.cpuPanel(w, h)
 	}
-	slots := historySlots(gw)
-	graph := chart.FillMirror(tailHist(m.hist.cpu.all(), slots), tailHist(m.hist.coreMax.all(), slots), slots, gw, innerH,
+	step, slots := chart.SampleWindow(gw*2, HistoryLen)
+	graph := chart.FillMirrorStep(tailHist(m.hist.cpu.all(), slots), tailHist(m.hist.coreMax.all(), slots), step, gw, innerH,
 		100, 100, chart.SeriesBlue, chart.SeriesCyan)
 	border, titleStyle := frameTheme("核心")
 	box := chart.FrameColored("核心", "", m.cpuExpandedDetailRows(dw-4, innerH-2), dw, innerH, border, titleStyle)
@@ -1409,7 +1400,7 @@ func (m Model) cpuStatsRows(width int) []string {
 }
 
 // coreColumns 把每核排成两列（btop 风格：左列 C0–C3、右列 C4–C7），每核一条 1 行高的历史图。
-// 宽度太窄时退成一列；返回文本行与「因高度不够没显示的核数」。
+// 窄到每列连 4 格图都放不下时才退成一列；返回文本行与「因高度不够没显示的核数」。
 func (m Model) coreColumns(width, maxRows int) (lines []string, hidden int) {
 	return m.coreColumnsSized(width, maxRows, 1)
 }
@@ -1421,7 +1412,7 @@ func (m Model) coreColumnsSized(width, maxRows, graphH int) (lines []string, hid
 	}
 	graphH = max(graphH, 1)
 	cols := 2
-	if width < 42 {
+	if width < 28 {
 		cols = 1
 	}
 	perCol := (len(cores) + cols - 1) / cols
@@ -1455,8 +1446,8 @@ func (m Model) coreColumnsSized(width, maxRows, graphH int) (lines []string, hid
 			prefixW := lipgloss.Width(chart.Text.Render(fmt.Sprintf("C%-2d", idx)) + " ")
 			suffixW := lipgloss.Width(" " + chart.PctStyle(v).Render(fmt.Sprintf("%3d%%", chart.PctValue(v))))
 			graphW := max(colW-prefixW-suffixW, 4)
-			slots := historySlots(graphW)
-			graph := chart.Fill(tailHist(hist, slots), slots, graphW, graphH, 0, 100, chart.SeriesBlue)
+			step, slots := chart.SampleWindow(graphW*2, HistoryLen)
+			graph := chart.FillStep(tailHist(hist, slots), step, graphW, graphH, 0, 100, chart.SeriesBlue)
 			cells[c] = make([]string, graphH)
 			for gy := 0; gy < graphH; gy++ {
 				prefix := strings.Repeat(" ", 4)
@@ -1556,8 +1547,8 @@ func (m Model) memPanel(w, h int) []string {
 	}
 	lines := make([]string, 0, innerH)
 	if graphH > 0 {
-		slots := historySlots(innerW)
-		lines = append(lines, chart.Fill(tailHist(m.hist.mem.all(), slots), slots, innerW, graphH,
+		step, slots := chart.SampleWindow(innerW*2, HistoryLen)
+		lines = append(lines, chart.FillStep(tailHist(m.hist.mem.all(), slots), step, innerW, graphH,
 			0, 100, chart.SeriesBlue)...)
 	}
 	lines = append(lines, statTitleLine(used, innerW), chart.MeterH(used.pct, innerW, used.style))
@@ -1616,8 +1607,8 @@ func (m Model) netPanel(w, h int) []string {
 		graphH = innerH - 4
 	}
 	if graphH > 0 {
-		slots := historySlots(innerW)
-		lines = append(lines, chart.FillMirror(tailHist(m.hist.txPlot.all(), slots), tailHist(m.hist.rxPlot.all(), slots), slots, innerW, graphH,
+		step, slots := chart.SampleWindow(innerW*2, HistoryLen)
+		lines = append(lines, chart.FillMirrorStep(tailHist(m.hist.txPlot.all(), slots), tailHist(m.hist.rxPlot.all(), slots), step, innerW, graphH,
 			100, 100, chart.SeriesCyan, chart.SeriesBlue)...)
 	}
 	if len(lines) > 0 && len(lines)+4 < innerH {
@@ -1690,8 +1681,8 @@ func (m Model) netWideBody(innerW, innerH int, n *sysstat.Net, expanded bool) []
 	if graphH < 3 {
 		return nil
 	}
-	slots := historySlots(innerW)
-	graph := chart.FillMirror(tailHist(m.hist.txPlot.all(), slots), tailHist(m.hist.rxPlot.all(), slots), slots, innerW, graphH,
+	step, slots := chart.SampleWindow(innerW*2, HistoryLen)
+	graph := chart.FillMirrorStep(tailHist(m.hist.txPlot.all(), slots), tailHist(m.hist.rxPlot.all(), slots), step, innerW, graphH,
 		100, 100, chart.SeriesCyan, chart.SeriesBlue)
 	lines := make([]string, 0, innerH)
 	lines = append(lines, graph...)
@@ -1749,16 +1740,9 @@ func (m Model) netExpandedPanel(w, h int) []string {
 	return framed(title, value, lines, w, h)
 }
 
-// historySlots 返回历史图在指定字符宽度下的横轴槽位数。宽度足够时一个采样占一个
-// braille 点列；宽度超过固定 120 点历史所需时，改为把完整两分钟历史铺满画布，
-// 不能再向左侧补零，否则超出的那片区域会永久静止。
-func historySlots(graphWidth int) int {
-	return max(min(graphWidth*2, HistoryLen), 1)
-}
-
 // tailHist 取最近 n 个样本并在前面补 0，返回恰好 n 个 slot。
 // 历史不足时用 0 基线从右侧生长；历史已满且画布更宽时，
-// historySlots 会把固定 120 点重新映射到整张画布，而不是让左侧永久补零。
+// chart.SampleWindow 会按整数点列步长取最近 N 个样本，而不是非整数拉伸。
 func tailHist(v []float64, n int) []float64 {
 	if n <= 0 {
 		return nil
@@ -1844,8 +1828,8 @@ func (m Model) diskPanel(w, h int) []string {
 	}
 	lines := make([]string, 0, innerH)
 	if graphH > 0 {
-		slots := historySlots(innerW)
-		lines = append(lines, chart.FillMirror(tailHist(m.hist.readPlot.all(), slots), tailHist(m.hist.writePlot.all(), slots), slots, innerW, graphH,
+		step, slots := chart.SampleWindow(innerW*2, HistoryLen)
+		lines = append(lines, chart.FillMirrorStep(tailHist(m.hist.readPlot.all(), slots), tailHist(m.hist.writePlot.all(), slots), step, innerW, graphH,
 			100, 100, chart.SeriesCyan, chart.SeriesBlue)...)
 	}
 	if len(mounts) > 0 {

@@ -80,16 +80,13 @@ func TestLinesNeverWrap(t *testing.T) {
 				if len(lines) == 0 {
 					t.Fatalf("%dx%d 出了 0 行", w, h)
 				}
-				// 图表模式恰好 height 行；紧凑模式是自然高度（CPU/内存/网络/磁盘/Docker/Caddy
-				// ＋ 至多 2 个提供商 = 最多 8 行）。窄屏的网格还要先扣掉两行服务摘要。
+				// 宽屏图表模式恰好 height 行；窄屏会按完整面板下限拉高并交给页面滚动；
+				// 紧凑模式是自然高度（CPU/内存/网络/磁盘/Docker/Caddy ＋ 至多 2 个提供商 = 最多 8 行）。
 				// 注意不能用「行数 == h」判断模式：紧凑模式也可能恰好出 h 行。
-				gh := h
-				if w < WideLayoutWidth {
-					gh -= m.serviceStripCount()
-				}
-				chartMode := gh > 0 && grid.Solve(w, gh, m.tree(w)) != nil
-				if chartMode && len(lines) != h {
-					t.Fatalf("%dx%d 图表模式出了 %d 行, want %d", w, h, len(lines), h)
+				layoutH := m.LayoutHeight(w, h)
+				chartMode := grid.Solve(w, layoutH, m.tree(w)) != nil
+				if chartMode && len(lines) != layoutH {
+					t.Fatalf("%dx%d 图表模式出了 %d 行, want %d", w, h, len(lines), layoutH)
 				}
 				if !chartMode && len(lines) > 8 {
 					t.Fatalf("%dx%d 紧凑模式出了 %d 行, want <=8", w, h, len(lines))
@@ -116,9 +113,14 @@ func TestChartModeFillsHeight(t *testing.T) {
 	for _, size := range [][2]int{{100, 28}, {80, 24}, {120, 40}, {60, 20}} {
 		m := testModel(t, true, true)
 		lines := m.Lines(size[0], size[1])
-		if len(lines) != size[1] {
-			t.Fatalf("%dx%d：出了 %d 行, want %d（图表模式必须铺满高度、不滚动）",
-				size[0], size[1], len(lines), size[1])
+		layoutH := m.LayoutHeight(size[0], size[1])
+		if len(lines) != layoutH {
+			t.Fatalf("%dx%d：出了 %d 行, want %d（完整布局高度）",
+				size[0], size[1], len(lines), layoutH)
+		}
+		if size[0] < WideLayoutWidth && layoutH <= size[1] {
+			t.Fatalf("%dx%d：窄屏完整布局高度 = %d，应当高于视口以显示完整面板",
+				size[0], size[1], layoutH)
 		}
 		// 每行可见宽度必须**恰好**等于终端宽度：短了右侧会有空洞，长了终端会折行。
 		// 这条比「不超过宽度」强，能抓住面板拼接时的差一格。
@@ -132,9 +134,9 @@ func TestChartModeFillsHeight(t *testing.T) {
 }
 
 func TestCompactModeWhenNothingFits(t *testing.T) {
-	// 59 宽 → 单列堆叠 6 块 × FloorH 3 = 18 > 12 → grid 返回 nil → 紧凑模式
+	// 宽屏高度连各面板 FloorH 都放不下 → grid 返回 nil → 紧凑模式。
 	m := testModel(t, true, true)
-	lines := m.Lines(59, 12)
+	lines := m.Lines(160, 10)
 	if len(lines) != 8 {
 		t.Fatalf("紧凑模式出了 %d 行, want 8（CPU/内存/网络/磁盘/Docker/Caddy ＋ 两个用量）：%q", len(lines), lines)
 	}
@@ -147,6 +149,28 @@ func TestCompactModeWhenNothingFits(t *testing.T) {
 	// 紧凑模式没有线框
 	if strings.Contains(page, "╭") {
 		t.Errorf("紧凑模式不该有线框：\n%s", page)
+	}
+}
+
+func TestNarrowPageKeepsFullPanelsInsteadOfCompact(t *testing.T) {
+	// 窄屏不再因为视口矮而把整页压成每个面板一行；内容按完整下限展开后滚动。
+	m := testModel(t, true, true)
+	lines := m.Lines(59, 12)
+	layoutH := m.LayoutHeight(59, 12)
+	if layoutH <= 12 {
+		t.Fatalf("窄屏完整布局高度 = %d, want > 12", layoutH)
+	}
+	if len(lines) != layoutH {
+		t.Fatalf("窄屏出了 %d 行, want %d", len(lines), layoutH)
+	}
+	page := plainPage(lines)
+	if !strings.Contains(page, "╭") {
+		t.Fatalf("窄屏应保留面板线框，而不是紧凑模式：\n%s", page)
+	}
+	for _, want := range []string{"CPU", "内存", "网络", "磁盘", "Docker", "Caddy", "OpenCode", "Command Code"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("窄屏完整页面少了 %q：\n%s", want, page)
+		}
 	}
 }
 
@@ -167,10 +191,13 @@ func TestHiddenProviderIsAbsent(t *testing.T) {
 		t.Errorf("两个都关时不该有提供商面板：\n%s", none)
 	}
 	// 关掉整行后，上面两行变高（CPU 面板的线框行数变多）→ 页面仍然铺满，没有空行堆在底部
-	if got := len(strings.Split(none, "\n")); got != 28 {
-		t.Errorf("关掉整行后出了 %d 行, want 28", got)
+	m := testModel(t, false, false)
+	lines := m.Lines(100, 28)
+	wantH := m.LayoutHeight(100, 28)
+	if got := len(lines); got != wantH {
+		t.Errorf("关掉整行后出了 %d 行, want %d", got, wantH)
 	}
-	if strings.Contains(strings.Split(none, "\n")[27], "╭") {
+	if strings.Contains(lines[wantH-1], "╭") {
 		t.Error("最后一行不该是新面板的开头（说明高度没被上面吃掉）")
 	}
 }
@@ -254,8 +281,9 @@ func TestNoDataPage(t *testing.T) {
 	// 什么都没采到：不该 panic、不该显示假数据，各项都是 [--]
 	m := Model{collector: sysstat.New(), now: testNow()}
 	lines := m.Lines(100, 28)
-	if len(lines) != 28 {
-		t.Fatalf("出了 %d 行, want 28", len(lines))
+	wantH := m.LayoutHeight(100, 28)
+	if len(lines) != wantH {
+		t.Fatalf("出了 %d 行, want %d", len(lines), wantH)
 	}
 	page := plainPage(lines)
 	if !strings.Contains(page, "[--]") {
@@ -502,23 +530,6 @@ func TestCPUPanelDegradation(t *testing.T) {
 	}
 }
 
-func TestHistorySlotsCapAtFullHistory(t *testing.T) {
-	tests := []struct {
-		graphWidth int
-		want       int
-	}{
-		{20, 40},
-		{60, HistoryLen},
-		{100, HistoryLen},
-		{200, HistoryLen},
-	}
-	for _, tt := range tests {
-		if got := historySlots(tt.graphWidth); got != tt.want {
-			t.Errorf("图宽 %d：historySlots = %d, want %d", tt.graphWidth, got, tt.want)
-		}
-	}
-}
-
 func TestWideCPUHistoryFillsWholeGraphWidth(t *testing.T) {
 	m := testModel(t, false, false)
 	m.hist.cpu = ring{vals: make([]float64, HistoryLen)}
@@ -539,9 +550,47 @@ func TestWideCPUHistoryFillsWholeGraphWidth(t *testing.T) {
 		t.Fatalf("CPU 面板只出了 %d 行", len(rows))
 	}
 	top := plain(rows[1])
-	want := "│ " + strings.Repeat("⣿", graphW)
-	if !strings.HasPrefix(top, want) {
-		t.Fatalf("120 点满历史没有铺满 CPU 图宽 %d（左侧仍在永久补零）：\n%s", graphW, plainPage(rows))
+	graph := strings.TrimPrefix(top, "│ ")
+	leftBlank := 0
+	for _, r := range graph {
+		if r != ' ' {
+			break
+		}
+		leftBlank++
+	}
+	if leftBlank > 2 || !strings.Contains(graph, strings.Repeat("⣿", graphW-4)) {
+		t.Fatalf("120 点满历史没有铺满 CPU 图宽 %d（左侧空白 %d）：\n%s",
+			graphW, leftBlank, plainPage(rows))
+	}
+}
+
+func TestNarrowCPUKeepsFullWidthGraphAndTwoCoreColumns(t *testing.T) {
+	m := testModel(t, false, false)
+	page := plainPage(m.cpuPanel(100, 20))
+	if strings.Contains(page, "核心") {
+		t.Fatalf("窄屏 CPU 不应再进入左图右核心分栏：\n%s", page)
+	}
+	body := strings.Split(page, "\n")[1:19]
+	graphRows := 0
+	for graphRows < len(body) && !strings.Contains(body[graphRows], "C0 ") {
+		graphRows++
+	}
+	if graphRows != 13 {
+		t.Fatalf("窄屏 CPU 主图应占 13 行，实际 %d 行：\n%s", graphRows, page)
+	}
+	if !strings.Contains(body[graphRows], "C0 ") || !strings.Contains(body[graphRows], "C4 ") {
+		t.Fatalf("每核应一行两列（C0/C4）：\n%s", page)
+	}
+}
+
+func TestCoreColumnsUseTwoColumnsAtNarrowWidth(t *testing.T) {
+	m := testModel(t, false, false)
+	lines, _ := m.coreColumnsSized(30, 4, 1)
+	if len(lines) != 4 {
+		t.Fatalf("8 核按两列应输出 4 行，实际 %d", len(lines))
+	}
+	if !strings.Contains(plain(lines[0]), "C0 ") || !strings.Contains(plain(lines[0]), "C4 ") {
+		t.Fatalf("30 格宽也应一行两核：%q", plain(lines[0]))
 	}
 }
 
@@ -775,16 +824,143 @@ func TestWideLayoutShowsServiceCards(t *testing.T) {
 	}
 }
 
-func TestNarrowLayoutHasServiceStrip(t *testing.T) {
+func TestNarrowLayoutUsesFullServiceCards(t *testing.T) {
 	m := testModel(t, false, false)
-	lines := m.Lines(WideLayoutWidth-1, 28)
-	if len(lines) != 28 {
-		t.Fatalf("窄屏出了 %d 行, want 28", len(lines))
+	m.dockerLoaded = true
+	m.dockerSnap = docker.Snapshot{
+		Running: 1, Total: 1,
+		Containers: []docker.Container{{
+			ID: "c1", Name: "web", State: "running", Running: true,
+			HasStats: true, HasCPU: true, CPUPercent: 5, MemUsage: 64 << 20,
+		}},
+	}
+	m.caddyLoaded = true
+	m.caddySnap = caddy.Snapshot{
+		Reachable: true, Domains: []string{"example.com"},
+		Upstreams: []caddy.Upstream{{Address: "127.0.0.1:8080"}},
+		Healthy:   1, Routes: 1,
+	}
+
+	const w, h = WideLayoutWidth - 1, 28
+	layoutH := m.LayoutHeight(w, h)
+	if layoutH <= h {
+		t.Fatalf("窄屏完整布局高度 = %d, want > %d", layoutH, h)
+	}
+	pl := grid.Solve(w, layoutH, m.tree(w))
+	if pl == nil {
+		t.Fatalf("%dx%d 窄屏布局没有解", w, layoutH)
+	}
+	var dockerRect, caddyRect grid.Rect
+	var haveDocker, haveCaddy bool
+	for _, p := range pl {
+		switch p.Panel.ID {
+		case PanelDocker:
+			dockerRect, haveDocker = p.Rect, true
+		case PanelCaddy:
+			caddyRect, haveCaddy = p.Rect, true
+		}
+	}
+	if !haveDocker || !haveCaddy {
+		t.Fatal("窄屏布局缺少 Docker 或 Caddy 完整卡片")
+	}
+	if dockerRect.Y != caddyRect.Y || dockerRect.H != caddyRect.H || dockerRect.H < 5 {
+		t.Fatalf("服务卡应并排成为完整面板：Docker=%+v Caddy=%+v", dockerRect, caddyRect)
+	}
+	left, right := dockerRect, caddyRect
+	if left.X > right.X {
+		left, right = right, left
+	}
+	if left.X+left.W != right.X {
+		t.Fatalf("服务卡应无缝并排：左=%+v 右=%+v", left, right)
+	}
+
+	lines := m.Lines(w, h)
+	if len(lines) != layoutH {
+		t.Fatalf("窄屏出了 %d 行, want %d", len(lines), layoutH)
+	}
+	if line := plain(lines[dockerRect.Y]); !strings.Contains(line, "╭─ Docker") {
+		t.Errorf("Docker 应是完整线框卡片：%q\n%s", line, plainPage(lines))
+	}
+	if line := plain(lines[caddyRect.Y]); !strings.Contains(line, "╭─ Caddy") {
+		t.Errorf("Caddy 应是完整线框卡片：%q\n%s", line, plainPage(lines))
 	}
 	page := plainPage(lines)
-	for _, want := range []string{"Docker", "Caddy"} {
+	for _, want := range []string{"容器", "域名", "example.com", "web"} {
 		if !strings.Contains(page, want) {
-			t.Errorf("窄屏服务条少了 %q：\n%s", want, page)
+			t.Errorf("窄屏服务卡少了 %q：\n%s", want, page)
+		}
+	}
+}
+
+func TestNarrowServiceCardsSupportHitAndScroll(t *testing.T) {
+	m := testModel(t, false, false)
+	m.dockerLoaded = true
+	for i := 1; i <= 12; i++ {
+		m.dockerSnap.Containers = append(m.dockerSnap.Containers, docker.Container{
+			ID: fmt.Sprintf("c%d", i), Name: fmt.Sprintf("svc-%02d", i),
+			State: "running", Running: true, HasStats: true, HasCPU: true,
+			CPUPercent: float64(i), MemUsage: uint64(i) << 20,
+		})
+	}
+	m.dockerSnap.Running = len(m.dockerSnap.Containers)
+	m.dockerSnap.Total = len(m.dockerSnap.Containers)
+
+	const w, h = 100, 28
+	layoutH := m.LayoutHeight(w, h)
+	pl := grid.Solve(w, layoutH, m.tree(w))
+	var dockerRect grid.Rect
+	var found bool
+	for _, p := range pl {
+		if p.Panel.ID == PanelDocker {
+			dockerRect, found = p.Rect, true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("窄屏布局缺少 Docker 卡片")
+	}
+	if dockerRect.H < 5 {
+		t.Fatalf("Docker 卡片高 = %d, want 至少 5 行（不能退化成一行）", dockerRect.H)
+	}
+	if got := m.HitPanel(dockerRect.X+2, dockerRect.Y+2, w, layoutH); got != PanelDocker {
+		t.Fatalf("Docker 卡片命中 = %q, want %q", got, PanelDocker)
+	}
+	m = m.ScrollPanel(PanelDocker, 3, w, layoutH)
+	if m.dockerScroll != 3 {
+		t.Fatalf("窄屏 Docker 卡内滚动 = %d, want 3", m.dockerScroll)
+	}
+	if page := plainPage(m.Lines(w, h)); !strings.Contains(page, "svc-03") && !strings.Contains(page, "svc-04") {
+		t.Fatalf("Docker 卡内滚动后应显示后续容器：\n%s", page)
+	}
+}
+
+func TestNarrowPanelsGetFullChartHeight(t *testing.T) {
+	m := testModel(t, false, false)
+	const w, h = 100, 28
+	layoutH := m.LayoutHeight(w, h)
+	if layoutH != 52 {
+		t.Fatalf("窄屏完整布局高度 = %d, want 52（CPU 20 ＋ 主区 24 ＋ 服务卡 8）", layoutH)
+	}
+	pl := grid.Solve(w, layoutH, m.tree(w))
+	heights := map[string]int{}
+	for _, p := range pl {
+		heights[p.Panel.ID] = p.Rect.H
+	}
+	for _, id := range []string{PanelMem, PanelDisk} {
+		if heights[id] != 12 {
+			t.Errorf("%s 高度 = %d, want 12", id, heights[id])
+		}
+	}
+	if heights[PanelCPU] != 20 {
+		t.Errorf("CPU 高度 = %d, want 20", heights[PanelCPU])
+	}
+	// 内存/磁盘内高 10：主进度条与明细占 4 行，历史图保留 6 行。
+	if heights[PanelNet] != 24 {
+		t.Errorf("网络高度 = %d, want 24（与内存/磁盘整列等高）", heights[PanelNet])
+	}
+	for _, id := range []string{PanelDocker, PanelCaddy} {
+		if heights[id] != 8 {
+			t.Errorf("%s 高度 = %d, want 8", id, heights[id])
 		}
 	}
 }

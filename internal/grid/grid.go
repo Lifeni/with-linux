@@ -121,12 +121,7 @@ func Resolve(width, height int, root Node) ([]Placement, []Divider) {
 	if width <= 0 || height <= 0 {
 		return nil, nil
 	}
-	singleColumn := width < SingleColumnWidth
-	if width < SingleColumnWidth {
-		if leaves := collectLeaves(root); len(leaves) > 0 {
-			root = Col(leaves...)
-		}
-	}
+	root, singleColumn := flattenForWidth(width, root)
 	if root.floor() > height {
 		return nil, nil
 	}
@@ -137,6 +132,26 @@ func Resolve(width, height int, root Node) ([]Placement, []Divider) {
 		dividers = nil // 单列紧凑堆叠不做拖动，避免把相邻面板挤到一列之外
 	}
 	return out, dividers
+}
+
+// MinHeight 返回当前宽度下每块面板都能保持完整 MinH 所需的高度。
+// 窄到单列时按摊平后的叶子求和，避免调用方误用树形结构的 max 值。
+func MinHeight(width int, root Node) int {
+	if width <= 0 {
+		return 0
+	}
+	root, _ = flattenForWidth(width, root)
+	return root.min()
+}
+
+func flattenForWidth(width int, root Node) (Node, bool) {
+	if width >= SingleColumnWidth {
+		return root, false
+	}
+	if leaves := collectLeaves(root); len(leaves) > 0 {
+		return Col(leaves...), true
+	}
+	return root, true
 }
 
 func place(n Node, r Rect, out *[]Placement, dividers *[]Divider) {

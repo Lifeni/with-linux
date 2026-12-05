@@ -56,21 +56,22 @@ const (
 // 框内固定行号（自 0 起，与 innerLines 的拼装顺序一致；TestLayoutLineMatchesRender 盯着它）。
 const (
 	innerTitle       = 0
-	innerAPIKey      = 2
-	innerCommandCode = 3
-	innerConfig      = 4
-	innerPanelTitle  = 6
-	innerPanelCPU    = 7
-	innerPanelDisk   = 8
-	innerPanelDocker = 9
-	innerSection     = 11
-	innerVersion     = 12
-	innerDate        = 13
-	innerCommit      = 14
-	innerGo          = 15
-	innerPlatform    = 16
-	innerRepo        = 17
-	innerRows        = 18
+	innerConfig      = 1
+	innerUsage       = 2
+	innerAPIKey      = 3
+	innerCommandCode = 4
+	innerPanelTitle  = 5
+	innerPanelCPU    = 6
+	innerPanelDisk   = 7
+	innerPanelDocker = 8
+	innerSection     = 9
+	innerVersion     = 10
+	innerDate        = 11
+	innerCommit      = 12
+	innerGo          = 13
+	innerPlatform    = 14
+	innerRepo        = 15
+	innerRows        = 16
 )
 
 // 行标签。
@@ -78,7 +79,8 @@ const (
 	labelAPIKey      = "OpenCode Key"
 	labelCommandCode = "Command Code Key"
 	labelConfig      = "配置文件"
-	labelPanels      = "面板显示"
+	labelUsage       = "用量"
+	labelPanels      = "面板"
 	labelSection     = "关于"
 	labelVersion     = "版本"
 	labelDate        = "构建日期"
@@ -88,8 +90,12 @@ const (
 	labelRepo        = "仓库"
 )
 
-// gutterW 是可编辑行的选择标记宽度（"▸ " 或两个空格）。
-const gutterW = 2
+const (
+	// gutterW 是可编辑行的选择标记宽度（"▸ " 或两个空格）。
+	gutterW = 2
+	// panelIndentW 让面板开关与“关于”区字段标签左侧保持同一缩进（一个汉字宽）。
+	panelIndentW = 2
+)
 
 // panelID 是设置页里六个系统/服务面板开关的标识。
 type panelID int
@@ -337,7 +343,7 @@ func (m Model) Click(x, line, width int) (Model, tea.Cmd) {
 // panelCells 把面板开关区拆成两列等宽单元格；内容宽度与 innerLines 一致。
 func panelCells(width int) (cellW int) {
 	contentW := max(width-boxChromeW, 1)
-	return max((contentW-2)/2, 1)
+	return max((contentW-panelIndentW-2)/2, 1)
 }
 
 // panelToggleAt 判断点击是否落在面板开关的勾选框或标签上。
@@ -353,7 +359,7 @@ func (m Model) panelToggleAt(x, line, width int) (panelID, bool) {
 			continue
 		}
 		for i, cell := range row.cells {
-			start := i * (cellW + 2)
+			start := panelIndentW + i*(cellW+2)
 			need := checkWidth + runewidth.StringWidth(cell.label)
 			if relative >= start && relative < start+need {
 				return cell.id, true
@@ -658,17 +664,15 @@ func (m Model) innerLines(width int) []string {
 	}
 
 	return []string{
-		stTitle.Render("设置"),                // innerTitle
-		"",                                  // 空行
-		editable(ocLabel, m.key, rowAPIKey), // innerAPIKey
-		editable(ccLabel, m.keyCC, rowCommandCode), // innerCommandCode
+		stTitle.Render("设置"),                       // innerTitle
 		row(labelConfig, m.configPath, false),      // innerConfig
-		"",
-		stSection.Render(labelPanels), // innerPanelTitle
+		stSection.Render(labelUsage),               // innerUsage
+		editable(ocLabel, m.key, rowAPIKey),        // innerAPIKey
+		editable(ccLabel, m.keyCC, rowCommandCode), // innerCommandCode
+		stSection.Render(labelPanels),              // innerPanelTitle
 		m.panelToggleLine(panelToggleRows[0], width),
 		m.panelToggleLine(panelToggleRows[1], width),
 		m.panelToggleLine(panelToggleRows[2], width),
-		"",
 		stSection.Render(labelSection), // innerSection
 		row(labelVersion, m.info.Version, false),
 		row(labelDate, m.info.Date, false),
@@ -693,7 +697,7 @@ func (m Model) panelToggleLine(row panelToggleRow, width int) string {
 		text := mark + stLabel.Render(cell.label)
 		cells = append(cells, chart.PadTo(text, cellW))
 	}
-	line := strings.Join(cells, "  ")
+	line := strings.Repeat(" ", panelIndentW) + strings.Join(cells, "  ")
 	return chart.ClampTo(chart.PadTo(line, contentW), contentW)
 }
 
@@ -721,7 +725,6 @@ func (m Model) ModalLines(maxWidth int, footer ...string) []string {
 		inner[i] = chart.ClampTo(inner[i], contentW)
 	}
 	if len(footer) > 0 {
-		inner = append(inner, "")
 		for _, line := range footer {
 			inner = append(inner, chart.ClampTo(line, contentW))
 		}

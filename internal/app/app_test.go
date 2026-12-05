@@ -264,6 +264,7 @@ func TestPanelExpandsAndReturns(t *testing.T) {
 	if !ok {
 		t.Fatal("找不到内存面板")
 	}
+	m = scrollContentLineIntoView(m, y)
 	nm, _ = updateModel(m, tea.MouseClickMsg{X: x, Y: 1 + y - m.contentStart(), Button: tea.MouseLeft})
 	m = nm
 	if m.focusPanel != monitor.PanelMem {
@@ -934,9 +935,10 @@ func runCmdOnce(t *testing.T, m Model, cmd tea.Cmd) Model {
 }
 
 func findPanelPoint(m Model, id string) (int, int, bool) {
-	for y := 0; y < m.viewHeight(); y++ {
+	layoutH := m.contentLayoutHeight()
+	for y := 0; y < layoutH; y++ {
 		for x := 0; x < m.width; x++ {
-			if m.monitor.HitPanel(x, y, m.width, m.viewHeight()) == id {
+			if m.monitor.HitPanel(x, y, m.width, layoutH) == id {
 				return x, y, true
 			}
 		}
@@ -946,9 +948,10 @@ func findPanelPoint(m Model, id string) (int, int, bool) {
 
 // findPanelTitlePoint 返回面板最上面一行（标题线框）的命中点。
 func findPanelTitlePoint(m Model, id string) (int, int, bool) {
-	for y := 0; y < m.viewHeight(); y++ {
+	layoutH := m.contentLayoutHeight()
+	for y := 0; y < layoutH; y++ {
 		for x := 0; x < m.width; x++ {
-			if m.monitor.HitPanelTitle(x, y, m.width, m.viewHeight()) == id {
+			if m.monitor.HitPanelTitle(x, y, m.width, layoutH) == id {
 				return x, y, true
 			}
 		}
@@ -958,10 +961,11 @@ func findPanelTitlePoint(m Model, id string) (int, int, bool) {
 
 // findPanelContentPoint 返回面板内部（非标题行）的命中点。
 func findPanelContentPoint(m Model, id string) (int, int, bool) {
-	for y := 0; y < m.viewHeight(); y++ {
+	layoutH := m.contentLayoutHeight()
+	for y := 0; y < layoutH; y++ {
 		for x := 0; x < m.width; x++ {
-			if m.monitor.HitPanel(x, y, m.width, m.viewHeight()) == id &&
-				m.monitor.HitPanelTitle(x, y, m.width, m.viewHeight()) != id {
+			if m.monitor.HitPanel(x, y, m.width, layoutH) == id &&
+				m.monitor.HitPanelTitle(x, y, m.width, layoutH) != id {
 				return x, y, true
 			}
 		}
@@ -970,14 +974,26 @@ func findPanelContentPoint(m Model, id string) (int, int, bool) {
 }
 
 func findDividerPoint(m Model) (int, int, bool) {
-	for y := 0; y < m.viewHeight(); y++ {
+	layoutH := m.contentLayoutHeight()
+	for y := 0; y < layoutH; y++ {
 		for x := 0; x < m.width; x++ {
-			if _, ok := m.monitor.HitDivider(x, y, m.width, m.viewHeight()); ok {
+			if _, ok := m.monitor.HitDivider(x, y, m.width, layoutH); ok {
 				return x, y, true
 			}
 		}
 	}
 	return 0, 0, false
+}
+
+// scrollContentLineIntoView 把完整内容里的某一行滚进当前视口，返回页面模型。
+func scrollContentLineIntoView(m Model, y int) Model {
+	if y < m.contentStart() {
+		m.scroll = clamp(y, 0, m.maxScroll())
+	}
+	if y >= m.contentStart()+m.viewHeight() {
+		m.scroll = clamp(y-m.viewHeight()+1, 0, m.maxScroll())
+	}
+	return m
 }
 
 func TestDividerDragViaMouse(t *testing.T) {
@@ -1361,17 +1377,21 @@ func TestCaddyModalButtons(t *testing.T) {
 	}
 }
 
-func TestNarrowStripClickAndProviderRetry(t *testing.T) {
+func TestNarrowServiceCardClickAndProviderRetry(t *testing.T) {
 	f := newFakeServices(t)
 	m := primeDocker(t, primeCaddy(t, fakeModel(t, f)))
 	m.width, m.height = 80, 24
-	y := m.viewHeight() - 2
-	if got := m.monitor.HitService(5, y, m.width, m.viewHeight()); got != monitor.PanelDocker {
-		t.Fatalf("窄屏摘要条命中 = %q", got)
+	x, y, ok := findPanelPoint(m, monitor.PanelDocker)
+	if !ok {
+		t.Fatal("窄屏找不到 Docker 完整卡片")
 	}
-	nm, _ := updateModel(m, tea.MouseClickMsg{X: 5, Y: 1 + y - m.contentStart(), Button: tea.MouseLeft})
+	if got := m.monitor.HitService(x, y, m.width, m.contentLayoutHeight()); got != monitor.PanelDocker {
+		t.Fatalf("窄屏 Docker 卡片命中 = %q", got)
+	}
+	m = scrollContentLineIntoView(m, y)
+	nm, _ := updateModel(m, tea.MouseClickMsg{X: x, Y: 1 + y - m.contentStart(), Button: tea.MouseLeft})
 	if got := nm.modal; got != modalDocker {
-		t.Fatalf("点摘要条后 modal = %d", got)
+		t.Fatalf("点 Docker 卡片后 modal = %d", got)
 	}
 
 	r := newTestModel()
@@ -1380,12 +1400,56 @@ func TestNarrowStripClickAndProviderRetry(t *testing.T) {
 	if !ok {
 		t.Fatal("找不到 OpenCode 面板")
 	}
+	r = scrollContentLineIntoView(r, yy)
 	nm, cmd := updateModel(r, tea.MouseClickMsg{X: x, Y: 1 + yy - r.contentStart(), Button: tea.MouseLeft})
 	if got := nm.modal; got != modalNone {
 		t.Fatalf("点 AI 面板打开了弹窗：%d", got)
 	}
 	if cmd == nil {
 		t.Fatal("点 AI 面板没有重试命令")
+	}
+}
+
+func TestNarrowPageScrollsToRevealServiceCards(t *testing.T) {
+	m := newTestModel()
+	m.width, m.height = 80, 24
+	layoutH := m.contentLayoutHeight()
+	if layoutH <= m.viewHeight() {
+		t.Fatalf("窄屏完整布局高度 = %d, want > 视口 %d", layoutH, m.viewHeight())
+	}
+	first := plainPage(rendered(m))
+	if strings.Contains(first, "╭─ Docker") || strings.Contains(first, "╭─ Caddy") {
+		t.Fatalf("80×24 初始视口不应已经露出整张服务卡：\n%s", first)
+	}
+
+	m.scroll = m.maxScroll()
+	last := plainPage(rendered(m))
+	for _, want := range []string{"╭─ Docker", "╭─ Caddy"} {
+		if !strings.Contains(last, want) {
+			t.Fatalf("滚到底后缺少 %q：\n%s", want, last)
+		}
+	}
+
+	lines := m.contentLines()
+	if len(lines) != layoutH {
+		t.Fatalf("内容行数 = %d, want %d", len(lines), layoutH)
+	}
+	if m.scroll != layoutH-m.viewHeight() {
+		t.Fatalf("maxScroll = %d, want %d", m.scroll, layoutH-m.viewHeight())
+	}
+}
+
+func TestWidePageStillFillsExactlyOneScreen(t *testing.T) {
+	m := newTestModel()
+	m.width, m.height = 160, 40
+	if got := m.contentLayoutHeight(); got != m.viewHeight() {
+		t.Fatalf("宽屏布局高度 = %d, want 视口 %d", got, m.viewHeight())
+	}
+	if got := len(m.contentLines()); got != m.viewHeight() {
+		t.Fatalf("宽屏内容行数 = %d, want %d（不能引入整页滚动）", got, m.viewHeight())
+	}
+	if got := len(rendered(m)); got != m.height {
+		t.Fatalf("宽屏整帧 = %d 行, want %d", got, m.height)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"github.com/Lifeni/with-linux/internal/caddy"
 	"github.com/Lifeni/with-linux/internal/cmdusage"
 	"github.com/Lifeni/with-linux/internal/docker"
+	"github.com/Lifeni/with-linux/internal/grid"
 	"github.com/Lifeni/with-linux/internal/sysstat"
 	"github.com/Lifeni/with-linux/internal/usage"
 )
@@ -219,7 +220,7 @@ func TestSetVisibility(t *testing.T) {
 	}
 }
 
-func TestPanelVisibilityHidesCardsAndServiceStrip(t *testing.T) {
+func TestPanelVisibilityHidesCardsAndReflowsNarrowLayout(t *testing.T) {
 	m := testModel(t, false, false)
 	vis := m.PanelVisibility()
 	vis.CPU = false
@@ -237,16 +238,25 @@ func TestPanelVisibilityHidesCardsAndServiceStrip(t *testing.T) {
 		t.Fatalf("关掉 Docker 后服务栏仍在渲染:\n%s", wide)
 	}
 
-	strip := m.serviceStrip(80)
-	if len(strip) != 1 || strings.Contains(plainPage(strip), "Docker") || !strings.Contains(plainPage(strip), "Caddy") {
-		t.Fatalf("窄屏服务摘要没有按开关缩减: %#v", strip)
+	narrow := m.Lines(80, 24)
+	narrowPage := plainPage(narrow)
+	if strings.Contains(narrowPage, "Docker") {
+		t.Fatalf("窄屏关掉 Docker 后卡片仍在渲染:\n%s", narrowPage)
 	}
-	if got := m.serviceStripCount(); got != 1 {
-		t.Fatalf("serviceStripCount = %d, want 1", got)
+	if !strings.Contains(narrowPage, "Caddy") {
+		t.Fatalf("窄屏 Caddy 卡片不见了:\n%s", narrowPage)
 	}
-	if id := m.HitPanel(1, 23, 80, 24); id != PanelCaddy {
-		t.Fatalf("窄屏底部摘要在 Docker 关闭后应命中 Caddy，got %q", id)
+	pl := grid.Solve(80, 24, m.tree(80))
+	for _, p := range pl {
+		if p.Panel.ID != PanelCaddy {
+			continue
+		}
+		if got := m.HitPanel(p.Rect.X+2, p.Rect.Y+1, 80, 24); got != PanelCaddy {
+			t.Fatalf("窄屏 Caddy 卡片命中 = %q, want %q", got, PanelCaddy)
+		}
+		return
 	}
+	t.Fatal("窄屏布局缺少 Caddy 卡片")
 }
 
 func TestAllPanelsHiddenShowsCenteredNotice(t *testing.T) {

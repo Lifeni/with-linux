@@ -274,6 +274,141 @@ func TestFillHistoryShiftsWithoutHeightRecomputation(t *testing.T) {
 	}
 }
 
+func TestSampleWindowUsesWholeCellStep(t *testing.T) {
+	tests := []struct {
+		dotW, maxSamples int
+		wantStep, wantN  int
+	}{
+		{120, 120, 2, 60},
+		{188, 120, 2, 94},
+		{240, 120, 2, 120},
+		{300, 120, 4, 75},
+		{400, 120, 4, 100},
+		{24, 3, 2, 3},
+		{0, 120, 1, 0},
+	}
+	for _, tt := range tests {
+		step, n := SampleWindow(tt.dotW, tt.maxSamples)
+		if step != tt.wantStep || n != tt.wantN {
+			t.Errorf("SampleWindow(%d,%d) = step %d, samples %d; want %d,%d",
+				tt.dotW, tt.maxSamples, step, n, tt.wantStep, tt.wantN)
+		}
+	}
+}
+
+func TestFillStepsShiftWholeBrailleCells(t *testing.T) {
+	const width, height = 150, 3
+	step, n := SampleWindow(width*2, 120)
+	if step%2 != 0 {
+		t.Fatalf("步长 %d 不是偶数点列，旧点会在半格上重新拼字", step)
+	}
+	cellShift := step / 2
+
+	oldVals := make([]float64, n)
+	for i := range oldVals {
+		oldVals[i] = float64((i*29)%90 + 5)
+	}
+	nextVals := append(append([]float64(nil), oldVals[1:]...), 95)
+
+	old := NewCanvas(width, height)
+	old.PlotFillStep(oldVals, step, 0, 100, 0)
+	next := NewCanvas(width, height)
+	next.PlotFillStep(nextVals, step, 0, 100, 0)
+	for y := 0; y < height; y++ {
+		// 左侧第一列可能包含画面外的补零，不能要求它和旧图平移后逐格相同；
+		// 从第一块完整落在画布内的字符开始比较。
+		left := width*2 - 1 - (n-1)*step
+		start := (left + 1) / 2
+		for x := start; x+cellShift < width; x++ {
+			if next.cells[y][x] != old.cells[y][x+cellShift] {
+				t.Fatalf("填充图 (%d,%d) 没有整字符左移 %d 格：next=%q old(%d)=%q",
+					x, y, cellShift, next.cells[y][x], x+cellShift, old.cells[y][x+cellShift])
+			}
+		}
+	}
+
+	oldUp := append([]float64(nil), oldVals...)
+	oldDown := make([]float64, n)
+	for i := range oldDown {
+		oldDown[i] = float64((i*17)%80 + 10)
+	}
+	nextUp := append(append([]float64(nil), oldUp[1:]...), 90)
+	nextDown := append(append([]float64(nil), oldDown[1:]...), 70)
+
+	mirrorOld := NewCanvas(width, height)
+	mirrorOld.PlotFillMirrorStep(oldUp, oldDown, step, 100, 100, 0, 1)
+	mirrorNext := NewCanvas(width, height)
+	mirrorNext.PlotFillMirrorStep(nextUp, nextDown, step, 100, 100, 0, 1)
+	for y := 0; y < height; y++ {
+		left := width*2 - 1 - (n-1)*step
+		start := (left + 1) / 2
+		for x := start; x+cellShift < width; x++ {
+			if mirrorNext.cells[y][x] != mirrorOld.cells[y][x+cellShift] {
+				t.Fatalf("镜像图 (%d,%d) 没有整字符左移 %d 格：next=%q old(%d)=%q",
+					x, y, cellShift, mirrorNext.cells[y][x], x+cellShift, mirrorOld.cells[y][x+cellShift])
+			}
+		}
+	}
+}
+
+func TestFillStepHistoryShiftsByIntegerStep(t *testing.T) {
+	const width, height = 94, 2
+	step, n := SampleWindow(width*2, 120)
+	if step != 2 || n != 94 {
+		t.Fatalf("窗口 = step %d samples %d, want 2,94", step, n)
+	}
+	oldVals := make([]float64, n)
+	nextVals := make([]float64, n)
+	for i := range oldVals {
+		oldVals[i] = float64((i*37)%101 + 10)
+	}
+	copy(nextVals, oldVals[1:])
+	nextVals[n-1] = 120
+
+	old := NewCanvas(width, height)
+	old.PlotFillStep(oldVals, step, 0, 100, 0)
+	next := NewCanvas(width, height)
+	next.PlotFillStep(nextVals, step, 0, 100, 0)
+
+	left := width*2 - 1 - (n-1)*step
+	for x := left; x < width*2-step; x++ {
+		for y := 0; y < height*4; y++ {
+			if dotSet(next, x, y) != dotSet(old, x+step, y) {
+				t.Fatalf("点列 x=%d y=%d 没有整体左移 %d 个点列：next=%v old(%d)=%v",
+					x, y, step, dotSet(next, x, y), x+step, dotSet(old, x+step, y))
+			}
+		}
+	}
+}
+
+func TestFillMirrorStepHistoryShiftsByIntegerStep(t *testing.T) {
+	const width, height = 94, 3
+	step, n := SampleWindow(width*2, 120)
+	oldUp := make([]float64, n)
+	oldDown := make([]float64, n)
+	for i := range oldUp {
+		oldUp[i] = float64((i*23)%80 + 10)
+		oldDown[i] = float64((i*31)%70 + 5)
+	}
+	nextUp := append(append([]float64(nil), oldUp[1:]...), 90)
+	nextDown := append(append([]float64(nil), oldDown[1:]...), 60)
+
+	old := NewCanvas(width, height)
+	old.PlotFillMirrorStep(oldUp, oldDown, step, 100, 100, 0, 1)
+	next := NewCanvas(width, height)
+	next.PlotFillMirrorStep(nextUp, nextDown, step, 100, 100, 0, 1)
+
+	left := width*2 - 1 - (n-1)*step
+	for x := left; x < width*2-step; x++ {
+		for y := 0; y < height*4; y++ {
+			if dotSet(next, x, y) != dotSet(old, x+step, y) {
+				t.Fatalf("镜像点列 x=%d y=%d 没有整体左移 %d 个点列：next=%v old(%d)=%v",
+					x, y, step, dotSet(next, x, y), x+step, dotSet(old, x+step, y))
+			}
+		}
+	}
+}
+
 func dotSet(c *Canvas, x, y int) bool {
 	if x < 0 || y < 0 || x >= c.w*2 || y >= c.h*4 {
 		return false

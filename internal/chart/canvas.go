@@ -151,6 +151,80 @@ func (c *Canvas) eachDotColumn(values []float64, slots int, fn func(x int, v flo
 	}
 }
 
+// SampleWindow 决定宽图里每个采样占几个点列、可视窗口保留多少个采样。
+// 采样间距必须是偶数个 braille 点列（也就是整数个字符格）：终端一个字符
+// 包含 2×4 个点，奇数点列步长虽然点坐标仍是整数，但每秒只移动半格，
+// 旧采样仍会在相邻字符格里重新拼成不同 braille 字形。偶数步长让旧点
+// 整体按整字符左移，纵向点阵保持不变。宽度不足以填满时允许左侧留下
+// 不超过约一个采样步长的空隙；否则增大步长、缩短可视窗口。
+func SampleWindow(dotW, maxSamples int) (step, samples int) {
+	if dotW <= 0 || maxSamples <= 0 {
+		return 1, 0
+	}
+	if maxSamples == 1 {
+		return 1, 1
+	}
+	bestN, bestStep, bestSpan := 0, 1, 0
+	maxStep := min(maxSamples, dotW)
+	for s := 2; s <= maxStep; s += 2 {
+		n := min(maxSamples, (dotW-1)/s+1)
+		if n < 1 {
+			continue
+		}
+		span := (n - 1) * s
+		allowed := max(2, 2*s)
+		if dotW-1-span > allowed {
+			continue
+		}
+		if n > bestN || (n == bestN && span > bestSpan) {
+			bestN, bestStep, bestSpan = n, s, span
+		}
+	}
+	if bestN == 0 {
+		if dotW < 2 {
+			return 1, min(maxSamples, dotW)
+		}
+		return 2, min(maxSamples, (dotW-1)/2+1)
+	}
+	return bestStep, bestN
+}
+
+// eachDotColumnStep 是固定偶数点列步长版本的逐点列绘制。values 是最新在右的
+// 可视窗口，调用方负责按 SampleWindow 截取/补零。
+func (c *Canvas) eachDotColumnStep(values []float64, step int, fn func(x int, v float64)) {
+	if c.w == 0 || c.h == 0 || len(values) == 0 {
+		return
+	}
+	step = max(step, 1)
+	dotW := c.w * 2
+	xs := make([]float64, len(values))
+	for i := range xs {
+		xs[i] = float64(dotW - 1 - (len(values)-1-i)*step)
+	}
+	j := 0
+	for x := max(int(math.Ceil(xs[0])), 0); x <= int(math.Round(xs[len(xs)-1])); x++ {
+		for j+1 < len(xs) && xs[j+1] < float64(x) {
+			j++
+		}
+		if j+1 >= len(xs) {
+			fn(x, values[len(values)-1])
+			continue
+		}
+		if xs[j+1] == xs[j] {
+			fn(x, values[j])
+			continue
+		}
+		t := (float64(x) - xs[j]) / (xs[j+1] - xs[j])
+		if t < 0 {
+			t = 0
+		}
+		if t > 1 {
+			t = 1
+		}
+		fn(x, values[j]+(values[j+1]-values[j])*t)
+	}
+}
+
 // PlotFill 画一条**填充面积图**（btop 那种「从底填到值」的柱状面积，而不是折线）：
 // 每个点列都从基线填到该列的插值高度。min/max 是纵轴量程，0 时保留一条基线。
 func (c *Canvas) PlotFill(values []float64, slots int, min, max float64, series int) {
@@ -169,6 +243,32 @@ func (c *Canvas) PlotFill(values []float64, slots int, min, max float64, series 
 		return int(math.Round(t * float64(dotH-1)))
 	}
 	c.eachDotColumn(values, slots, func(x int, v float64) {
+		for y := 0; y <= yOf(v); y++ {
+			c.Set(x, y, series)
+		}
+	})
+}
+
+// PlotFillStep 与 PlotFill 相同，但采样横向间距固定为 step 个点列。
+func (c *Canvas) PlotFillStep(values []float64, step int, min, max float64, series int) {
+	if max <= min {
+		max = min + 1
+	}
+	dotH := c.h * 4
+	if dotH == 0 {
+		return
+	}
+	yOf := func(v float64) int {
+		t := (v - min) / (max - min)
+		if t < 0 {
+			t = 0
+		}
+		if t > 1 {
+			t = 1
+		}
+		return int(math.Round(t * float64(dotH-1)))
+	}
+	c.eachDotColumnStep(values, step, func(x int, v float64) {
 		for y := 0; y <= yOf(v); y++ {
 			c.Set(x, y, series)
 		}
@@ -225,6 +325,52 @@ func (c *Canvas) PlotFillMirror(up, down []float64, slots int, maxUp, maxDown fl
 	})
 }
 
+// PlotFillMirrorStep 是固定偶数点列步长的上下镜像填充图。
+func (c *Canvas) PlotFillMirrorStep(up, down []float64, step int, maxUp, maxDown float64, seriesUp, seriesDown int) {
+	if c.h == 0 {
+		return
+	}
+	dotH := c.h * 4
+	mid := (dotH - 1) / 2
+	upBase := mid + 1
+	downBase := mid - 1
+	if upBase >= dotH {
+		upBase = dotH - 1
+	}
+	if downBase < 0 {
+		downBase = 0
+	}
+	clamp01 := func(v float64) float64 {
+		switch {
+		case v < 0:
+			return 0
+		case v > 1:
+			return 1
+		}
+		return v
+	}
+	if maxUp <= 0 {
+		maxUp = 1
+	}
+	if maxDown <= 0 {
+		maxDown = 1
+	}
+	upSpan := float64(dotH - 1 - upBase)
+	downSpan := float64(downBase)
+	c.eachDotColumnStep(up, step, func(x int, v float64) {
+		top := upBase + int(math.Round(clamp01(v/maxUp)*upSpan))
+		for y := upBase; y <= top; y++ {
+			c.Set(x, y, seriesUp)
+		}
+	})
+	c.eachDotColumnStep(down, step, func(x int, v float64) {
+		bottom := downBase - int(math.Round(clamp01(v/maxDown)*downSpan))
+		for y := downBase; y >= bottom; y-- {
+			c.Set(x, y, seriesDown)
+		}
+	})
+}
+
 // Fill 是一张填充面积图，返回恰好 height 行、每行 width 格的文本。
 func Fill(values []float64, slots, width, height int, min, max float64, st lipgloss.Style) []string {
 	c := NewCanvas(width, height)
@@ -236,6 +382,20 @@ func Fill(values []float64, slots, width, height int, min, max float64, st lipgl
 func FillMirror(up, down []float64, slots, width, height int, maxUp, maxDown float64, stUp, stDown lipgloss.Style) []string {
 	c := NewCanvas(width, height)
 	c.PlotFillMirror(up, down, slots, maxUp, maxDown, 0, 1)
+	return c.Render([]lipgloss.Style{stUp, stDown})
+}
+
+// FillStep 是固定偶数点列步长的填充图。
+func FillStep(values []float64, step, width, height int, min, max float64, st lipgloss.Style) []string {
+	c := NewCanvas(width, height)
+	c.PlotFillStep(values, step, min, max, 0)
+	return c.Render([]lipgloss.Style{st})
+}
+
+// FillMirrorStep 是固定偶数点列步长的上下镜像填充图。
+func FillMirrorStep(up, down []float64, step, width, height int, maxUp, maxDown float64, stUp, stDown lipgloss.Style) []string {
+	c := NewCanvas(width, height)
+	c.PlotFillMirrorStep(up, down, step, maxUp, maxDown, 0, 1)
 	return c.Render([]lipgloss.Style{stUp, stDown})
 }
 

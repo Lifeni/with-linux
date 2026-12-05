@@ -28,6 +28,21 @@ func chartPanel(id string, minH, floorH int) Panel {
 	return Panel{ID: id, MinH: minH, FloorH: floorH, Weight: 3}
 }
 
+func TestMinHeightFollowsFlattenedLayout(t *testing.T) {
+	tree := sysTree(true, true)
+	// 宽屏：行取最大、列求和 → CPU 7 ＋ max(内存+磁盘 14, 网络 6 ＋ 用量 5) = 21。
+	if got := MinHeight(100, tree); got != 21 {
+		t.Fatalf("100 宽 MinHeight = %d, want 21", got)
+	}
+	// 单列：按 CPU/内存/磁盘/网络/两个用量的叶子顺序求和 = 37。
+	if got := MinHeight(59, tree); got != 37 {
+		t.Fatalf("59 宽 MinHeight = %d, want 37（摊平后的叶子总和）", got)
+	}
+	if got := MinHeight(0, tree); got != 0 {
+		t.Fatalf("0 宽 MinHeight = %d, want 0", got)
+	}
+}
+
 func byID(pl []Placement) map[string]Rect {
 	out := map[string]Rect{}
 	for _, p := range pl {

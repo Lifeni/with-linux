@@ -904,7 +904,7 @@ ok  	with-linux/internal/app	0.093s
 ### 实现
 
 - CPU 标题左侧只写 `CPU <型号>`；右上角值改为平均频率 `freqText`，占用率只在核心框的用量条上。
-- 每核小图改为 `slots=max(graphW*2,4)` + `tailHist`：一个 braille 点列对应 1 秒（半格），窗口约 20 秒；刷新时柱体逐秒左移一个点列，不再把 120 个样本压进十几格。
+- 每核小图最初改为 `slots=max(graphW*2,4)` + `tailHist`：一个 braille 点列对应 1 秒（半格），窗口约 20 秒；刷新时柱体逐秒左移一个点列，不再把 120 个样本压进十几格。（后由 M47 补充 2 的 `chart.SampleWindow` 偶数点列（整字符）步长窗口取代。）
 - 历史柱体固定蓝色，百分比文字仍按当前值着色。
 - 实测连续多秒 C0 图形逐点列左移；最终采用一个点列/秒，避免一次跳两格。
 
@@ -1462,3 +1462,109 @@ ok  	with-linux/internal/app	0.093s
 - Release `v0.5.5` → https://github.com/Lifeni/with-linux/releases/tag/v0.5.5，7 个产物已生成；官方 `with-linux_0.5.5_arm64.deb` 通过 `checksums.txt` 校验，SHA-256 为 `4b6a3812f6323c317fd1c137d59a0bc529e63c95cf3be71289e6b9fbfd16a706`。
 - 官方 ARM64 deb 覆盖安装后：`dpkg-query` → `0.5.5 arm64 install ok installed`，`wl --version` → `wl 0.5.5`，`dpkg -V with-linux` 无差异；`/usr/bin/wl` SHA-256 为 `99e9725578bd613b42b41df26c43dda09f166c7e99d15e833c5804ac694d6050`。
 - 官方包 160×40 tmux 冒烟：Docker/Caddy 正常渲染，Caddy 列头与数据起点一致，旧「最忙」「文件」与 Caddyfile 路径均不出现；发送 `q` 后会话退出，临时 `XDG_CONFIG_HOME` 未触碰真实配置。
+
+## 2026-12-05 · M47：窄屏完整 Docker/Caddy 卡片
+
+### 实现
+
+- 宽度 `<120` 时移除网格下方的无框服务摘要；窄屏布局改为「CPU 整行 → 内存/磁盘与网络/用量两栏主区 → Docker/Caddy 整行并排完整卡片」。
+- 服务行沿用 `panelDocker`/`panelCaddy` 的完整线框、列头、正文与汇总末行，单卡隐藏时另一张吃满整行，两张都隐藏时整行消失；窄屏 CPU 下限提高，100×28 仍能显示 8 个核心，磁盘仍保留根目录与挂载点摘要。
+- 新增 `narrow.body`、`narrow.cards` 稳定分隔键，沿用 `layoutShares` 的校验与恢复规则；原 `narrow.root`/`narrow.main` 拖动比例继续兼容。
+- `ScrollPanel`/`panelRect` 不再只服务宽屏，窄屏 Docker/Caddy 卡同样支持点击弹窗与卡内滚轮；应用层滚轮分派移除宽屏限制。
+- 监测测试覆盖 119×28 完整卡片形状、卡片并排/无缝、关闭 Docker 后 Caddy 吃满服务行、窄屏卡内命中与滚动；应用测试改为点击窄屏 Docker 卡片打开弹窗。
+
+### 验证
+
+- `go test -count=1 ./...`：全部测试包通过；`gofmt -l .`、`go mod tidy -diff`、`go vet ./...`、`git diff --check` 均无输出。
+- `CGO_ENABLED=0` 的 `linux/amd64`、`linux/arm64` 构建通过；`file` 均确认静态链接，`ldd` 均为 `not a dynamic executable`。
+- 生成并覆盖安装 `dist/with-linux_0.5.5_arm64.deb`：`dpkg-query` → `0.5.5 arm64 install ok installed`，`wl --version` → `wl 0.5.5`，`dpkg -V with-linux` 无差异；`/usr/bin/wl` 与 `dist/pkg/wl-linux-arm64` SHA-256 同为 `fc080f9aee4fc5ed355b9521c79452343c2064ee61a124692457c22e5fc1cc6d`，deb SHA-256 为 `c20a7b7ebc4d4c913e18f1b12db69ab415f575ddf142bb3169941fad345bf535`。
+- 100×28 已安装版本 tmux 实拍：CPU 显示 C0–C7，内存/磁盘/网络保持两栏，底部 Docker 显示标题、`容器 / CPU / 内存 / 状态` 列头、`astrbot` 行与 `CPU/内存` 汇总，Caddy 保持完整线框卡片；不再出现单行 `Docker · … / Caddy · …` 摘要。
+- 80×24 已安装版本 tmux 实拍：Docker 卡显示 `4/4`、容器列头、`astrbot` 行与汇总；Caddy 卡显示 `运行中`、域名/上游列头、`· you.pi`、`● :3430` 与计数汇总；两卡等宽并排。60×20 实拍同样保留两张完整线框卡（Docker 列头＋汇总、Caddy 列头＋计数）。全屏无折行，发送 `q` 后 tmux 会话退出，临时 `XDG_CONFIG_HOME` 未触碰真实配置。
+- `go test -race` 仍受本机 RK3588 39 位用户地址空间限制，继续由 GitHub Actions 的 amd64 runner 覆盖。
+
+## 2026-12-05 · M47 补充：窄屏完整高度与整页滚动
+
+### 实现
+
+- 用户反馈窄屏面板仍被压成两三行、看不到内容。新增 `grid.MinHeight(width, tree)`：宽屏返回树形高度（行取最大、列求和），宽 <60 时先摊平成单列再对叶子求和，避免误用树形 `max` 低估高度。
+- `monitor.LayoutHeight(width, height)` 在宽 <120 时取 `max(视口, 完整 MinH)`；`Lines()` 用该高度排版，窄屏内容可以高于终端并由框架滚动。宽屏和没有可见面板时仍返回视口高度。
+- 提高 `panelCPU.MinH` 到 9、`Weight` 到 4；窄屏 Docker/Caddy 使用统一 `panelDocker`/`panelCaddy` 的 `MinH=7`，不再有窄屏专用高度。
+- 应用层新增 `contentLayoutHeight()`，点击打开弹窗、点击标题放大、共享边框拖动起点/拖动过程、Docker/Caddy 卡内滚轮全部使用完整布局高度；页面行号继续叠加 `contentStart()/scroll`，滚动后命中一致。卡片滚轮分派不再限制宽屏。
+- 删除窄屏 `serviceStrip` 及其命中辅助；`HitPanel`/`HitPanelTitle`/`panelRect`/`ScrollPanel` 统一按布局树工作。
+
+### 测试
+
+- `grid.MinHeight` 覆盖宽屏树形高度与 59 宽单列求和；monitor 覆盖窄屏布局高于视口、完整线框而非紧凑模式、100×28 服务卡完整高度、卡内命中与滚动、拖动测试改用完整布局高度；app 覆盖 80×24 初始视口不露完整服务卡、滚到底露出 Docker/Caddy、滚动后点击仍打开弹窗、宽屏仍恰好一屏。
+- `go test -count=1 ./...`：全部 13 个测试包通过（应用层 Unix socket 测试在沙箱外运行）；`gofmt -l .` 无输出，`go mod tidy -diff` 无差异，`go vet ./...` 与 `git diff --check` 通过。
+- `CGO_ENABLED=0` 的 `linux/amd64`、`linux/arm64` 静态构建通过，`file` 均报告 `statically linked`。
+
+### 安装与实拍
+
+- 生成并覆盖安装 `dist/with-linux_0.5.5_arm64.deb`：`dpkg-query` → `0.5.5 arm64 install ok installed`，`wl --version` → `wl 0.5.5`，`dpkg -V with-linux` 无差异；`/usr/bin/wl` 与 `dist/pkg/wl-linux-arm64` SHA-256 同为 `4e0a7e03f9a685838c1d5692ecd5a5651e1df303e9e97d69f789063de5088d8b`，deb SHA-256 为 `e5c1f0326da254135a5c1302e8d0688107c2b9381529b9243b4d307941220cab`。
+- 100×28 已安装版本 tmux：初始视口显示完整 CPU（8 核 C0–C7、温度/负载）、内存/磁盘/网络整高面板，底部只露出 Docker 标题行不折行；按 `End` 滚到底后 Docker 显示 `4/4`、容器列头、3 个容器行与汇总末行，Caddy 显示 `运行中`、域名/上游列头、3 组域名/端口与计数汇总。
+- 80×24 已安装版本 tmux：初始视口显示完整 CPU 与内存/磁盘/网络，服务卡在折叠区外；按 `End` 滚到底后两张完整卡片并排显示，Docker 3 个容器与汇总、Caddy 域名/上游与计数均可读。全屏无折行；`q` 后两个会话均退出，临时 `XDG_CONFIG_HOME` 未触碰真实配置。
+
+## 2026-12-05 · M47 补充 2：窄屏图表高度与历史点稳定
+
+### 实现
+
+- 窄屏新增专用高度：CPU/内存/磁盘/网络 `MinH=12`，Docker/Caddy `MinH=8`。100×28 完整布局从 32 行提高到 44 行：CPU 12、内存 12、磁盘 12、网络 24、服务卡 8；内存/磁盘内高 10 行时历史图固定 6 行，服务卡可显示 4 行容器/域名。
+- 历史点抖动根因：`historySlots` 在图宽超过 120 个 braille 点列后，把 120 点按任意宽度插值；非整数步长导致每来一个新样本，旧点在新栅格上重新量化。M28 曾用一采样一点列修复，M37 为解决宽屏左侧永久补零又引入了该插值。
+- `internal/chart` 新增 `SampleWindow(dotW,maxSamples)`：按画布点列数选择偶数点列（整字符）步长和可视窗口大小，最多 120 点；例如 188 点宽选 2 点/采样、94 个样本，240 点宽选 2 点/采样、120 个样本，300 点宽选 4 点/采样、75 个样本，400 点宽选 4 点/采样、100 个样本。新增 `PlotFillStep`/`PlotFillMirrorStep`、`FillStep`/`FillMirrorStep` 与 `eachDotColumnStep`。
+- CPU 主面板/放大态、内存、网络宽窄布局、磁盘主面板与每核 sparkline 全部改用整字符步长窗口；宽图按整数倍缩小可视窗口。历史仍保留 120 点，宽图只显示最近 N 秒并补 0 基线，不再按非整数宽度重采样，也不会按半格重新拼 braille 字形。
+- 窄屏布局仍使用 `max(视口, 完整 MinH 总和)`，因此 80×24 内容 44 行、可滚动；滚动/点击/卡内滚轮坐标换算沿用 M47 补充 1。
+
+### 验证
+
+- 新增 chart 测试：`SampleWindow` 覆盖 120/188/240/300/400 点宽和极小窗口；`FillStep`/`FillMirrorStep` 比较相邻两帧，要求新帧除最旧样本离场外，每个 braille 字符格与旧帧整字符左移后的字形逐一相同；旧的点列级 shift 测试继续保留。
+- monitor 测试钉住窄屏 CPU/内存/磁盘 12 行、网络 24 行、服务卡 8 行、完整布局 44 行；app 测试在 80×24 滚动后点击 OpenCode/Docker 仍准确。
+- `go test -count=1 ./...`：全部 13 个测试包通过；`gofmt -l .`、`go mod tidy -diff`、`go vet ./...`、`git diff --check` 均无输出；amd64/arm64 静态构建通过。
+- 重新构建并覆盖安装 `dist/with-linux_0.5.5_arm64.deb`：`dpkg-query` → `0.5.5 arm64 install ok installed`，`wl --version` → `wl 0.5.5`，`dpkg -V with-linux` 无差异；`/usr/bin/wl` 与 `dist/pkg/wl-linux-arm64` SHA-256 同为 `9241bfe92b8c26f78abebb2d6b7904e375d5f862d9f80aebf189e12c08f1643b`，deb SHA-256 为 `2f20f603559a9cf09ab79090b4c8f45e4340d439cff50f177938a4fd5108512d`。
+- 100×28 tmux 实拍：初始视口内存/磁盘各 6 行历史图、CPU 左图 10 行（核心子框 C0–C7）、网络 24 行；滚到底服务卡 8 行显示 4 个容器。80×24 同样保留完整图表并可滚动到服务卡。`q` 退出，临时 `XDG_CONFIG_HOME` 未触碰真实配置。
+- 200×40 宽屏 tmux 连续抓两帧（间隔 1.05 秒）：CPU 图区步长为 4 点列（2 个字符格），新帧 5 行图区逐格等于旧帧左移 2 个字符后的字形；网络步长为 2 点列（1 个字符格），6 行图区同样逐格左移 1 个字符；不再出现半格重拼或高度变化。磁盘使用同一 `FillMirrorStep` 路径。
+
+## 2026-12-05 · M47 补充 3：窄屏 CPU 主图全宽与半屏高度
+
+### 实现
+
+- 根因：CPU 宽屏分支只判断 `splitColumns(innerW,46,20)` 是否成功；100 宽时内宽 96 仍满足该条件，因此也误用了“左图右核心”分栏，窄屏主图只剩左侧 13 行。现在只有 `w >= WideLayoutWidth`（120）才进入宽屏分栏，窄屏统一为全宽主图在上、两列每核在中、温度/负载在下。
+- 先试过把 `panelCPUNarrow` 提高到 `MinH=26/WantH=26`（主图 19 行），用户反馈主图太高、只要约占终端一半。最终固定 `MinH=20/WantH=20`：100×28 时 CPU 面板 20 行、内高 18 行，主图 13 行、每核 4 行、温度/负载 1 行；完整布局高度 52 行（CPU 20 ＋ 主区 24 ＋ 服务卡 8），继续整页滚动。
+- `coreColumnsSized` 只在宽 <28 时退成单列；100 宽和 30 宽下都保持一行 `C0/C4`、`C1/C5`、`C2/C6`、`C3/C7`。窄屏标题右侧保留总用量与平均频率，避免去掉“核心”子框后失去文字读数。
+- 因 CPU 变高，`TestPanelExpandsAndReturns` 改为先把内存面板滚进视口再点击，验证窄屏滚动后的坐标命中。
+
+### 验证
+
+- monitor 新增/更新回归：100×28 主图 13 行、无“核心”子框、首行同时有 `C0/C4`；30 宽仍一行两核；窄屏完整布局高度 52 行（CPU 20 ＋ 主区 24 ＋ 服务卡 8）。
+- `go test -count=1 ./...`：全部 13 个测试包通过；`gofmt -l .`、`go mod tidy -diff`、`go vet ./...`、`git diff --check` 均无输出；amd64/arm64 静态构建通过。
+- 重新构建并覆盖安装 `dist/with-linux_0.5.5_arm64.deb`：`dpkg-query` → `0.5.5 arm64 install ok installed`，`wl --version` → `wl 0.5.5`，`dpkg -V with-linux` 无差异；`/usr/bin/wl` 与 `dist/pkg/wl-linux-arm64` SHA-256 同为 `02bd5a52bdf8340618a33480cbf256a9ebc49cb53eb20dca4ae41741eea2fd4c`，deb SHA-256 为 `57742642b5f3652c3cac9bd667e47b9a1fe66ed6017b1dcad1841cee23f89222`。
+- 100×28 与 119×28 已安装版本 tmux：初始视口 CPU 面板 20 行，全宽主图 13 行，约占终端高度一半；8 核按 C0/C4–C3/C7 四行两列排列，温度/负载在末行。`End` 滚到底后内存/磁盘/网络与服务卡完整、不折行。
+- 80×24 已安装版本 tmux：顶部 CPU 主图 13 行，底部可滚动看到两张完整服务卡，无折行。200×40 宽屏仍保持“左图右核心”布局，CPU/网络曲线整字符左移逻辑不受影响。三个会话均用 `q` 退出，临时 `XDG_CONFIG_HOME` 未触碰真实配置。
+
+## 2026-12-05 · M48：设置弹窗标签与复选框缩进
+
+### 实现
+
+- 设置弹窗的面板开关区块标题 `labelPanels` 由「面板显示」改为两字的「面板」；「关于」区块原本已是两字。
+- 新增 `panelIndentW=2`，两列面板复选框整体增加 2 格 ASCII 空格缩进，正好等于一个汉字宽；首个 `[✓]`/`[ ]` 与「版本」「构建日期」等字段标签左边界对齐。
+- `panelCells` 扣除缩进后再均分两列，避免第二列被挤出内容宽度；`panelToggleAt` 的单元格起点同步加 `panelIndentW`，第一列 CPU/内存和第二列磁盘/网络、Docker/Caddy 的点击命中保持一致。
+
+### 验证
+
+- 新增 `TestPanelTogglesAlignWithAboutLabels`：检查区块标题为「面板」，面板开关与版本标签的前导空格数相同，并确认首个复选框前有 2 格缩进。更新第一列、第二列开关点击坐标测试。
+- `go test -count=1 ./...`：全部测试包通过；`gofmt -l .`、`go mod tidy -diff`、`go vet ./...`、`git diff --check` 均无输出；amd64/arm64 静态构建通过。
+- 重新构建并覆盖安装 `dist/with-linux_0.5.5_arm64.deb`：`dpkg-query` → `0.5.5 arm64 install ok installed`，`wl --version` → `wl 0.5.5`，`dpkg -V with-linux` 无差异；`/usr/bin/wl` 与 `dist/pkg/wl-linux-arm64` SHA-256 同为 `88c7a18eae1ee18fd8cbf7454abbe78137ef757f9336747ac9293da754d15613`，deb SHA-256 为 `6518c8113f04ca5bf1adef7e1ab59dc8bdd97d34398821e705f205dc1ecc2464`。
+- 100×40 已安装版本 tmux：设置弹窗显示「面板」两列三行开关，`[✓] CPU` 与下方「版本」标签左边界一致；72×30 下两列开关仍不折行，弹窗可继续内部滚动。`Esc` 关闭设置、`q` 退出，临时 `XDG_CONFIG_HOME` 未触碰真实配置。
+
+## 2026-12-05 · M49：设置弹窗配置文件位置与用量分组标题
+
+### 实现
+
+- 按用户澄清恢复 `labelUsage = "用量"` 与 `innerUsage`：配置文件是独立只读项，放在「用量」分组上方；OpenCode Key 与 Command Code Key 仍在「用量」标题下。
+- 用户随后要求统一去掉空行，最终框内顺序为 `设置 → 配置文件 → 用量 → OpenCode Key → Command Code Key → 面板 → 关于`，各区块直接相接；`innerRows=16`，80×24 下底部按钮仍可见。
+- `ModalLines` 不再在 footer 前插入空行；`TestSettingsHasNoBlankLines` 检查所有内容行均非空，`TestLayoutLineMatchesRender` 继续断言 `配置文件 → 用量 → OpenCode → Command Code → 面板` 顺序。
+
+### 验证
+
+- `go test -count=1 ./...`：全部测试包通过；`gofmt -l .`、`go mod tidy -diff`、`go vet ./...`、`git diff --check` 均无输出；amd64/arm64 静态构建通过。
+- 重新构建并覆盖安装 `dist/with-linux_0.5.5_arm64.deb`：`dpkg-query` → `0.5.5 arm64 install ok installed`，`wl --version` → `wl 0.5.5`，`dpkg -V with-linux` 无差异；`/usr/bin/wl` 与 `dist/pkg/wl-linux-arm64` SHA-256 同为 `842ceb5367e85f48f2e5d40b679036a80a98c6e0b85a4f52094ef238e32a1dca`，deb SHA-256 为 `8417b45a82eb66ba616de69b4895ec522bf38b5e9e6c63767bc6ceea9fd7bbd3`。
+- 80×24 与 100×40 已安装版本 tmux：设置弹窗依次显示「设置」「配置文件」「用量」「OpenCode Key」「Command Code Key」「面板」「关于」，各区块之间无空行，80×24 下底部 `[关闭]` 仍可见且不折行；保存/取消的 80×24 回归测试通过。`Esc` 关闭设置、`q` 退出，临时 `XDG_CONFIG_HOME` 未触碰真实配置。

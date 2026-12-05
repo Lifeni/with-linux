@@ -67,9 +67,11 @@ func TestLayoutLineMatchesRender(t *testing.T) {
 		label string
 	}{
 		{innerTitle, "设置"},
+		{innerConfig, labelConfig},
+		{innerUsage, labelUsage},
 		{innerAPIKey, labelAPIKey},
 		{innerCommandCode, labelCommandCode},
-		{innerConfig, labelConfig},
+		{innerPanelTitle, labelPanels},
 		{innerSection, labelSection},
 		{innerVersion, labelVersion},
 		{innerDate, labelDate},
@@ -85,6 +87,11 @@ func TestLayoutLineMatchesRender(t *testing.T) {
 	}
 	if got := apiKeyLine; got != 2+innerAPIKey {
 		t.Fatalf("apiKeyLine = %d, want %d", got, 2+innerAPIKey)
+	}
+	if !(innerConfig < innerUsage && innerUsage < innerAPIKey && innerAPIKey < innerCommandCode &&
+		innerCommandCode < innerPanelTitle) {
+		t.Fatalf("设置项顺序错误：配置=%d 用量=%d key=%d/%d 面板=%d",
+			innerConfig, innerUsage, innerAPIKey, innerCommandCode, innerPanelTitle)
 	}
 }
 
@@ -104,6 +111,15 @@ func TestBoxHorizontallyCenteredInWidth(t *testing.T) {
 			if got := len([]rune(stripANSI(l))); got > w {
 				t.Fatalf("宽 %d 某行宽 %d 超宽: %q", w, got, stripANSI(l))
 			}
+		}
+	}
+}
+
+func TestSettingsHasNoBlankLines(t *testing.T) {
+	m := newTestModel(t, "")
+	for i, line := range m.innerLines(72) {
+		if strings.TrimSpace(stripANSI(line)) == "" {
+			t.Fatalf("设置弹窗第 %d 行不应为空行", i)
 		}
 	}
 }
@@ -573,11 +589,32 @@ func TestSystemPanelSwitchesDefaultOnAndRender(t *testing.T) {
 	}
 }
 
+func TestPanelTogglesAlignWithAboutLabels(t *testing.T) {
+	m := newTestModel(t, "")
+	lines := m.innerLines(72)
+	if got := strings.TrimSpace(stripANSI(lines[innerUsage])); got != labelUsage {
+		t.Fatalf("用量区块标题 = %q, want %q", got, labelUsage)
+	}
+	if got := strings.TrimSpace(stripANSI(lines[innerPanelTitle])); got != "面板" {
+		t.Fatalf("面板区块标题 = %q, want 面板", got)
+	}
+	panelLine := stripANSI(lines[innerPanelCPU])
+	versionLine := stripANSI(lines[innerVersion])
+	leading := func(s string) int { return len(s) - len(strings.TrimLeft(s, " ")) }
+	if got := leading(panelLine); got != leading(versionLine) {
+		t.Fatalf("面板开关缩进 = %d，版本标签缩进 = %d：%q / %q",
+			got, leading(versionLine), panelLine, versionLine)
+	}
+	if !strings.HasPrefix(panelLine, strings.Repeat(" ", panelIndentW)+checkOn) {
+		t.Fatalf("面板开关左侧应有一个汉字宽的空格：%q", panelLine)
+	}
+}
+
 // 点系统面板勾选框：只改对应字段，产出完整可见性消息。
 func TestClickSystemPanelSwitchPersists(t *testing.T) {
 	m := newTestModel(t, "")
 	const width = 72
-	x := m.boxLeft(width) + 1 + 4
+	x := m.boxLeft(width) + 1 + 4 + panelIndentW
 	nm, cmd := m.Click(x, 2+innerPanelCPU, width)
 	m = nm
 	if cmd == nil {
@@ -610,7 +647,7 @@ func TestClickSecondColumnPanelSwitch(t *testing.T) {
 	m := newTestModel(t, "")
 	const width = 72
 	cellW := panelCells(width)
-	x := m.boxLeft(width) + 1 + 4 + cellW + 2
+	x := m.boxLeft(width) + 1 + 4 + panelIndentW + cellW + 2
 	nm, cmd := m.Click(x, 2+innerPanelDocker, width)
 	m = nm
 	if cmd == nil {

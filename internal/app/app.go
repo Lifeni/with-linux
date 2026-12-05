@@ -203,6 +203,17 @@ func (m Model) contentLines() []string {
 	return m.monitor.Lines(m.width, m.viewHeight())
 }
 
+// contentLayoutHeight 是底层系统状态页的完整排版高度；窄屏可能高于视口并由页面滚动。
+func (m Model) contentLayoutHeight() int {
+	if m.contentOverride != nil {
+		return max(len(m.contentOverride()), m.viewHeight())
+	}
+	if m.focusPanel != "" {
+		return m.viewHeight()
+	}
+	return m.monitor.LayoutHeight(m.width, m.viewHeight())
+}
+
 // contentOffset 是内容在一屏里的起始行：内容不足一屏时垂直居中，超出一屏时从 0 起滚动。
 func (m Model) contentOffset() int {
 	n := len(m.contentLines())
@@ -1936,14 +1947,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m.clearFocus(), tea.ClearScreen
 			}
 			line := m.contentStart() + msg.Y - 1
-			if mm, handle, ok := m.monitor.BeginDividerDrag(msg.X, line, m.width, m.viewHeight()); ok {
+			layoutH := m.contentLayoutHeight()
+			if mm, handle, ok := m.monitor.BeginDividerDrag(msg.X, line, m.width, layoutH); ok {
 				m.monitor = mm
 				m.dividerDrag = handle
 				m.dragging = true
 				m.dividerDirty = false
 				return m, nil
 			}
-			switch id := m.monitor.HitPanel(msg.X, line, m.width, m.viewHeight()); id {
+			switch id := m.monitor.HitPanel(msg.X, line, m.width, layoutH); id {
 			case monitor.PanelDocker:
 				return m.openDocker()
 			case monitor.PanelCaddy:
@@ -1954,7 +1966,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, cmd
 			}
 			// 只有面板标题行（最上面的线框行）能触发放大，内部图表/空白不响应。
-			if id := m.monitor.HitPanelTitle(msg.X, line, m.width, m.viewHeight()); id != "" {
+			if id := m.monitor.HitPanelTitle(msg.X, line, m.width, layoutH); id != "" {
 				m.focusPanel = id
 				m.scroll = 0
 				return m, tea.ClearScreen
@@ -1966,7 +1978,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		line := m.contentStart() + msg.Y - 1
-		m.monitor = m.monitor.DragDivider(m.dividerDrag, msg.X, line, m.width, m.viewHeight())
+		layoutH := m.contentLayoutHeight()
+		m.monitor = m.monitor.DragDivider(m.dividerDrag, msg.X, line, m.width, layoutH)
 		m.dividerDirty = true
 		return m, nil
 
@@ -2008,8 +2021,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.Y >= 1 && msg.Y <= m.height-1 {
 			line := m.contentStart() + msg.Y - 1
-			if m.width >= monitor.WideLayoutWidth && m.focusPanel == "" {
-				switch id := m.monitor.HitPanel(msg.X, line, m.width, m.viewHeight()); id {
+			if m.focusPanel == "" {
+				layoutH := m.contentLayoutHeight()
+				switch id := m.monitor.HitPanel(msg.X, line, m.width, layoutH); id {
 				case monitor.PanelDocker, monitor.PanelCaddy:
 					delta := 0
 					switch msg.Button {
@@ -2019,7 +2033,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						delta = 1
 					}
 					if delta != 0 {
-						m.monitor = m.monitor.ScrollPanel(id, delta, m.width, m.viewHeight())
+						m.monitor = m.monitor.ScrollPanel(id, delta, m.width, layoutH)
 					}
 					return m, nil
 				}

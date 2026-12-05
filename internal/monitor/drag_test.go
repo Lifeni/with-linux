@@ -121,20 +121,21 @@ func TestDividerClampsToFloorAndMinimumWidth(t *testing.T) {
 func TestDragNarrowMainDivider(t *testing.T) {
 	m := testModel(t, true, true)
 	const w, h = 100, 28
-	_, ds, _ := m.resolveGrid(w, h)
+	layoutH := m.LayoutHeight(w, h)
+	_, ds, _ := m.resolveGrid(w, layoutH)
 	main, ok := findDivider(ds, splitNarrowMain)
 	if !ok {
 		t.Fatal("窄屏找不到主栏分隔线")
 	}
 	x, y := main.X, main.Y+main.H/2
-	handle, ok := m.HitDivider(x, y, w, h)
+	handle, ok := m.HitDivider(x, y, w, layoutH)
 	if !ok {
 		t.Fatalf("(%d,%d) 没命中窄屏主栏分隔线", x, y)
 	}
-	m, _, _ = m.BeginDividerDrag(x, y, w, h)
-	m = m.DragDivider(handle, x+12, y, w, h)
+	m, _, _ = m.BeginDividerDrag(x, y, w, layoutH)
+	m = m.DragDivider(handle, x+12, y, w, layoutH)
 
-	_, ds, _ = m.resolveGrid(w, h)
+	_, ds, _ = m.resolveGrid(w, layoutH)
 	after, _ := findDivider(ds, splitNarrowMain)
 	if got, want := after.Sizes[0], main.Sizes[0]+12; got != want {
 		t.Fatalf("窄屏左栏宽 = %d, want %d", got, want)
@@ -147,14 +148,16 @@ func TestDragNarrowMainDivider(t *testing.T) {
 func TestNarrowDragSurvivesShrinkAndKeepsMinimumWidth(t *testing.T) {
 	m := testModel(t, true, true)
 	const w, h = 100, 28
-	_, ds, _ := m.resolveGrid(w, h)
+	layoutH := m.LayoutHeight(w, h)
+	_, ds, _ := m.resolveGrid(w, layoutH)
 	main, _ := findDivider(ds, splitNarrowMain)
 	x, y := main.X, main.Y+main.H/2
-	handle, _ := m.HitDivider(x, y, w, h)
-	m, _, _ = m.BeginDividerDrag(x, y, w, h)
-	m = m.DragDivider(handle, -100, y, w, h)
+	handle, _ := m.HitDivider(x, y, w, layoutH)
+	m, _, _ = m.BeginDividerDrag(x, y, w, layoutH)
+	m = m.DragDivider(handle, -100, y, w, layoutH)
 
-	_, ds, _ = m.resolveGrid(80, h)
+	shrunkH := m.LayoutHeight(80, h)
+	_, ds, _ = m.resolveGrid(80, shrunkH)
 	shrunk, ok := findDivider(ds, splitNarrowMain)
 	if !ok {
 		t.Fatal("缩窗后窄屏主栏分隔线消失")
@@ -238,8 +241,9 @@ func TestDragLayoutStillFillsScreenWithoutWrapping(t *testing.T) {
 
 	for _, size := range [][2]int{{60, 20}, {100, 28}, {120, 30}, {160, 40}, {200, 36}} {
 		lines := m2.Lines(size[0], size[1])
-		if len(lines) != size[1] {
-			t.Fatalf("%dx%d 出了 %d 行, want %d", size[0], size[1], len(lines), size[1])
+		layoutH := m2.LayoutHeight(size[0], size[1])
+		if len(lines) != layoutH {
+			t.Fatalf("%dx%d 出了 %d 行, want %d", size[0], size[1], len(lines), layoutH)
 		}
 		for i, line := range lines {
 			if got := lipgloss.Width(line); got != size[0] {
@@ -252,9 +256,9 @@ func TestDragLayoutStillFillsScreenWithoutWrapping(t *testing.T) {
 
 func TestCompactModeHasNoDragHandles(t *testing.T) {
 	m := testModel(t, true, true)
-	for y := 0; y < 12; y++ {
-		for x := 0; x < 59; x++ {
-			if _, ok := m.HitDivider(x, y, 59, 12); ok {
+	for y := 0; y < 10; y++ {
+		for x := 0; x < 160; x++ {
+			if _, ok := m.HitDivider(x, y, 160, 10); ok {
 				t.Fatalf("紧凑模式 (%d,%d) 出现了拖动边界", x, y)
 			}
 		}
@@ -313,18 +317,19 @@ func TestLayoutSharesRoundTrip(t *testing.T) {
 func TestNarrowLayoutSharesRoundTrip(t *testing.T) {
 	m := testModel(t, true, true)
 	const w, h = 100, 28
-	_, ds, _ := m.resolveGrid(w, h)
+	layoutH := m.LayoutHeight(w, h)
+	_, ds, _ := m.resolveGrid(w, layoutH)
 	main, ok := findDivider(ds, splitNarrowMain)
 	if !ok {
 		t.Fatal("窄屏找不到主栏分隔线")
 	}
 	x, y := main.X, main.Y+main.H/2
-	handle, ok := m.HitDivider(x, y, w, h)
+	handle, ok := m.HitDivider(x, y, w, layoutH)
 	if !ok {
 		t.Fatalf("(%d,%d) 没命中窄屏主栏分隔线", x, y)
 	}
-	m, _, _ = m.BeginDividerDrag(x, y, w, h)
-	m = m.DragDivider(handle, x+12, y, w, h)
+	m, _, _ = m.BeginDividerDrag(x, y, w, layoutH)
+	m = m.DragDivider(handle, x+12, y, w, layoutH)
 	m = m.EndDividerDrag()
 	saved := m.LayoutShares()
 	if values := saved[splitNarrowMain]; len(values) != 2 {
@@ -332,8 +337,8 @@ func TestNarrowLayoutSharesRoundTrip(t *testing.T) {
 	}
 
 	restored := testModel(t, true, true).SetLayoutShares(saved)
-	_, wantDividers, _ := m.resolveGrid(w, h)
-	_, gotDividers, _ := restored.resolveGrid(w, h)
+	_, wantDividers, _ := m.resolveGrid(w, layoutH)
+	_, gotDividers, _ := restored.resolveGrid(w, layoutH)
 	wantMain, _ := findDivider(wantDividers, splitNarrowMain)
 	gotMain, ok := findDivider(gotDividers, splitNarrowMain)
 	if !ok {
