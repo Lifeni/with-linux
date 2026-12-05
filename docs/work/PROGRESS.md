@@ -1568,3 +1568,13 @@ ok  	with-linux/internal/app	0.093s
 - `go test -count=1 ./...`：全部测试包通过；`gofmt -l .`、`go mod tidy -diff`、`go vet ./...`、`git diff --check` 均无输出；amd64/arm64 静态构建通过。
 - 重新构建并覆盖安装 `dist/with-linux_0.5.5_arm64.deb`：`dpkg-query` → `0.5.5 arm64 install ok installed`，`wl --version` → `wl 0.5.5`，`dpkg -V with-linux` 无差异；`/usr/bin/wl` 与 `dist/pkg/wl-linux-arm64` SHA-256 同为 `842ceb5367e85f48f2e5d40b679036a80a98c6e0b85a4f52094ef238e32a1dca`，deb SHA-256 为 `8417b45a82eb66ba616de69b4895ec522bf38b5e9e6c63767bc6ceea9fd7bbd3`。
 - 80×24 与 100×40 已安装版本 tmux：设置弹窗依次显示「设置」「配置文件」「用量」「OpenCode Key」「Command Code Key」「面板」「关于」，各区块之间无空行，80×24 下底部 `[关闭]` 仍可见且不折行；保存/取消的 80×24 回归测试通过。`Esc` 关闭设置、`q` 退出，临时 `XDG_CONFIG_HOME` 未触碰真实配置。
+
+## 2026-12-05 · v0.6.0 正式发布
+
+- 版本按语义化版本从 `0.5.5` 升至 `0.6.0`；`VERSION`、CHANGELOG、`web/version.txt` 与 `web/index.html` 同步。
+- 发布提交：`e0e99d1 feat: 优化窄屏完整布局与历史图稳定性`、`242e1ac release: v0.6.0`；tag `v0.6.0`。
+- 推送与 CI：`main` 推送至 `242e1ac`，Release workflow [47493520006](https://github.com/Lifeni/with-linux/actions/runs/47493520006) 成功；Release：https://github.com/Lifeni/with-linux/releases/tag/v0.6.0（`draft=false`、`prerelease=false`）。
+- 产物：amd64/arm64 的 tar.gz、deb、rpm 与 `checksums.txt` 共 7 个；官方 `with-linux_0.6.0_arm64.deb` 的 SHA-256 为 `16ea2635c9e27d5b206a450ddd89f58e477e8717ed60254e1a8dc9bbd75c85f0`，与 checksum 一致。
+- 用发布产物覆盖安装：`dpkg-query` → `0.6.0 arm64 install ok installed`，`wl --version` → `wl 0.6.0`，`dpkg -V with-linux` 无差异；`/usr/bin/wl` SHA-256 为 `4a7b7b3ad2d3d839318384cd2be8676d74410cf7168391b0aaacc808d18ef894`。
+- 80×24 已安装版本 tmux 启动冒烟通过，`q` 正常退出；临时 `XDG_CONFIG_HOME` 未触碰真实配置。
+- 备注：当前代理访问 GitHub TLS 会中断，发布推送改用 `http.curloptResolve=github.com:443:140.82.112.3` 直连 IP；Release API 与资产下载分别使用可达的 GitHub/IP CDN 地址完成。
