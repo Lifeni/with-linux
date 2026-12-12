@@ -7,6 +7,11 @@
 ### 文档
 
 - 补充项目卡与简短安全边界说明，将已完成计划移入归档，并统一普通文档为小写短横线命名。
+- 将完整项目章程与交互规格拆到 `docs/product/charter.md`，缩短根目录 `AGENTS.md`。
+
+### CI
+
+- 升级 GitHub Actions：`actions/checkout` 与 `actions/setup-go` 到 v7，GoReleaser Action 到 v7。
 
 ## [0.6.0] - 2026-12-05
 

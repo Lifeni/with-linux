@@ -1,5 +1,6 @@
 # 文档
 
+- [产品章程与验收标准](product/charter.md)
 - [调研结论](work/findings.md)
 - [已知问题与未实测项](work/known-issues.md)
 - [版本更新](../CHANGELOG.md)
