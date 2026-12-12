@@ -1,12 +1,14 @@
-# PLAN.md — with-linux 实施计划
+# plan.md — with-linux 实施计划（历史归档）
 
-> 章程见 `AGENTS.md`。计划经用户确认（2026-09-25「按这个开工」）。进度与验证记录见 `PROGRESS.md`，调研结论见 `FINDINGS.md`。
+> 章程见 `AGENTS.md`。计划经用户确认（2026-09-25「按这个开工」）。进度与验证记录见 `progress.md`，调研结论见 `findings.md`。
+>
+> **归档说明（2026-12-12）**：v0.6.0 已发布，M0–M49 已完成；本文件不再作为默认开发入口，仅用于追溯范围扩张、实现顺序与历史验收口径。
 
 **状态（2026-12-05）：`v0.6.0` 已正式发布（https://github.com/Lifeni/with-linux/releases/tag/v0.6.0）；M47 已完成并验证：窄屏不再把 Docker/Caddy 压成底部单行摘要，改为在主区下方并排显示两张完整状态卡，布局按完整面板高度展开、超出一屏时整页滚动；窄屏 CPU 主图改为全宽并控制在终端高度约一半（100×28 时 CPU 面板 20 行、主图 13 行），每核保持一行两个，内存/磁盘历史图保留 6 行，宽屏历史图改用偶数点列（整字符）步长，旧点按整字符左移。M48 将设置面板区标题改为「面板」并统一复选框缩进；M49 将配置文件移到「用量」上方，并统一去掉设置项之间的空行。** M26 处理 Docker 重启超时、Docker 卡末行被空白占用、弹窗详情缺 CPU/内存上限及 Caddy 刷新未重读 systemd；M27 将 AI 移到 Docker 上方，并为 Docker/Caddy 卡增加独立滚轮列表与逐行渐隐；M28 修复历史图表点被刷新重算的问题；M29 精简内存/磁盘主面板、丰富放大态并修正网络镜像基线；M30 增加 Caddyfile 只读查看；M31 将服务卡正文改为双端渐隐；M32 修正短列表整组变灰并改为保色相压暗；M33 统一面板明细的两端对齐与数值列；M34 统一弹窗按钮布局、AI 时间右对齐，并让内存按需向右栏借宽；M35 静默补齐 Esc 和常用导航/打开/刷新键；M36 改为按钮分组、Caddy 路径点击/摘要对齐并修正 CPU 核心列边界；M37 修复宽屏历史图左侧永久补零；M38 修复 AI 自动重试并增加倒计时/“正在重试…”反馈；M39 统一其余面板的加载/空状态提示；M40 为全部面板增加展示开关，并统一 Docker/Caddy 弹窗与容器列表的数值右对齐；M41 增加面板共享边框鼠标拖拽调宽高；M42 将宽屏网络改为整宽动态图，并把上传/下载压到同一行；M43 将拖动后的布局比例保存到配置文件，跨启动恢复；M44 移除 Caddy 主卡的管理 API 行，保留弹窗 API 状态；M45 将 `VERSION` 固定为本地开发包版本来源，仅在正式发版时升号；M46 纳入 v0.5.5（自动明暗主题、帮助浮层、Docker 过滤/排序、滚动范围、Caddyfile 搜索、轮询节流，以及 Docker/Caddy 固定列头与末行汇总）。遗留：403 真实路径未实测（无「有 key 无订阅」的账号，靠 httptest 覆盖）。窄屏方案 C/D（窄宽两段式、极小终端提示）：**用户 2026-09-28 决定不做，不列入范围**。**M9（Docker/Caddy 服务 ＋ btop 布局重排 ＋ 设置/Docker/Caddy 弹窗化）为 2026-10-20 范围扩张，用户已确认：Docker 含统计、启停/重启与日志查询；Caddy 只做状态和热重载，不做启停；设置改为弹窗。**
 
 ## M0 · 只读调研（动手前）
 
-1. 找到旧零依赖用量面板源码，逐条读出：取数逻辑、401/403/网络失败的错误文案、重试策略、轮询间隔、三列点阵进度与倒计时的文案格式 → 记入 `FINDINGS.md`
+1. 找到旧零依赖用量面板源码，逐条读出：取数逻辑、401/403/网络失败的错误文案、重试策略、轮询间隔、三列点阵进度与倒计时的文案格式 → 记入 `findings.md`
 2. Bubble Tea v2 ＋ lipgloss ＋ bubbles 兼容性验证：确认可用版本组合，有坑此刻暴露（**不换栈，只记录**）
 3. 确认 Go 工具链与交叉编译方式（直接构建 or `GOOS/GOARCH` 交叉编译出两个产物）
 
@@ -20,13 +22,13 @@
 ## M2 · 用量工具（验收 A2/A3/A4）
 
 - XDG JSON 配置加载 ＋ `apiKey`；缺失时底部提示配置路径（A4）
-- HTTP 取数 ＋ 轮询 ＋ 错误处理（401/403/网络失败文案与重试策略对照 `FINDINGS.md` 移植）＋ 倒计时本地递减（A2/A3）
+- HTTP 取数 ＋ 轮询 ＋ 错误处理（401/403/网络失败文案与重试策略对照 `findings.md` 移植）＋ 倒计时本地递减（A2/A3）
 - 三列点阵进度渲染，格式对照旧实现
 
 ## M3 · 交付与文档
 
 - 交叉编译 `linux/amd64` ＋ `linux/arm64`，单一可执行文件
-- `AGENTS.md`（已落盘，随决策更新）/ `FINDINGS.md` / `PROGRESS.md` 齐备
+- `AGENTS.md`（已落盘，随决策更新）/ `findings.md` / `progress.md` 齐备
 
 ## M4 · 验收核对
 
@@ -128,7 +130,7 @@
 - `internal/sysstat` — 纯采集，无 TUI 依赖。`Collector{Root}`（默认 `/`，测试指向 `testdata/`）；`Read(prev *Sample) (Sample, error)` 内部保留上次原始计数求差；**单项读不到 → 该项 `HasData=false`（界面显示 `[--]`），不是错误**，只有整体失败才返回 error。
 - `internal/chart` — 渲染原语：braille 画布（每字符 2×4 点，相邻采样点线性插值成连续曲线）、**横向计量条**（3 态格：`⠀` 空 / `⡇`(U+2847，左列四点) 半 / `⣿` 满，即每格 2 级）、**竖向计量条**（每核用，每行 4 级）、圆角线框＋标题嵌入上边框（边框 240、标题 36，与设置页一致）、自动量程（历史最大 ×1.2 圆整到 1/2/5×10ⁿ）、`Human()`/`Rate()` 格式化；`ClampLines` 从 `gauge` 迁过来。数值配色沿用 68/179/174 三档阈值。
 - `internal/grid` — 行式网格的**纯计算**：输入（终端宽高、可见 panel 列表、每 panel 的 `minH`/`weight`）→ 输出每个 panel 的矩形。无渲染、无 IO，可测性最好；「关掉的面板不留空位」的正确性全靠它。
-- `internal/monitor` — 系统状态页：每秒采样 ＋ 环形缓冲（120 点：cpuTotal、memUsedPct、netRx、netTx、diskRead、diskWrite）＋ 网格 ＋ 各 panel 渲染；持有 `usage.Model`/`cmdusage.Model` 两个子模型并转发 tick 与按键（它们的轮询状态机一行不动）。对外仍是 `Lines(w,h)`／`Update(msg)`／`StatusText()`／`ShortStatusText()`／`Hints()`。tab 隐藏的概念没了：**在设置页期间继续采样**（程序在跑就采，返回时曲线连续、无空洞），退出即停止——见 `FINDINGS.md §7.6`。
+- `internal/monitor` — 系统状态页：每秒采样 ＋ 环形缓冲（120 点：cpuTotal、memUsedPct、netRx、netTx、diskRead、diskWrite）＋ 网格 ＋ 各 panel 渲染；持有 `usage.Model`/`cmdusage.Model` 两个子模型并转发 tick 与按键（它们的轮询状态机一行不动）。对外仍是 `Lines(w,h)`／`Update(msg)`／`StatusText()`／`ShortStatusText()`／`Hints()`。tab 隐藏的概念没了：**在设置页期间继续采样**（程序在跑就采，返回时曲线连续、无空洞），退出即停止——见 `findings.md §7.6`。
 
 **删除**
 
@@ -160,7 +162,7 @@
 
 ### M8.4 · 实施顺序（一次一件事，每步 `go test ./...` 全绿再走下一步）
 
-1. **章程与文档**（等用户点头）：`AGENTS.md` 按 M8.6 清单逐条改；`PLAN.md` M8 转正；`FINDINGS.md` 新增 §7（把 M8.0 的表展开成逐字段映射＋本机实测样例）。
+1. **章程与文档**（等用户点头）：`AGENTS.md` 按 M8.6 清单逐条改；`plan.md` M8 转正；`findings.md` 新增 §7（把 M8.0 的表展开成逐字段映射＋本机实测样例）。
 2. `internal/sysstat` ＋ fixture 单测；先用测试打印真实数值，与 `top`/`free -h`/`df -h`/`ip -s link` 对数。
 3. `internal/chart` ＋ 单测；**紧接着做字体确认**：把 CPU 曲线、横向/竖向计量条、线框渲染成静态样张输出给用户过目，确认终端 braille 字形正常再继续（本次最大的不可自动验证风险，见 M8.7-1）。
 4. `internal/grid` ＋ 单测：尺寸矩阵（120×40、100×30、80×24、60×20、40×12）× 开关组合（全开／关一个提供商／关两个），断言矩形不重叠、不越界、无空洞、关掉后空位被填满。
@@ -216,7 +218,7 @@
 
 ### M9.0 · 调研结论
 
-见 `FINDINGS.md §8`。要点：Docker Engine API 可经 `/var/run/docker.sock` 无 sudo 访问（本机 API 1.56，用户属 docker 组）；`one-shot` stats 约 54ms 但无 `precpu_stats`，CPU% 用相邻样本自行求差；Caddy 管理 API `127.0.0.1:2019` 可达、Caddyfile 可读、systemd `ExecReload` 即 `caddy reload`；Caddy 启停需 root 且 unit `Restart=no`，不做。lipgloss v2.0.6 自带 Canvas/Layer，可在不新增依赖的情况下逐格灰化背景并覆盖居中弹窗。
+见 `findings.md §8`。要点：Docker Engine API 可经 `/var/run/docker.sock` 无 sudo 访问（本机 API 1.56，用户属 docker 组）；`one-shot` stats 约 54ms 但无 `precpu_stats`，CPU% 用相邻样本自行求差；Caddy 管理 API `127.0.0.1:2019` 可达、Caddyfile 可读、systemd `ExecReload` 即 `caddy reload`；Caddy 启停需 root 且 unit `Restart=no`，不做。lipgloss v2.0.6 自带 Canvas/Layer，可在不新增依赖的情况下逐格灰化背景并覆盖居中弹窗。
 
 ### M9.1 · 布局
 
@@ -374,7 +376,7 @@
 
 ## M19 · 同类工具布局调研与面板放大（2026-10-21，用户要求）
 
-- 调研 btop（固定网格）、bottom（可配置 widget + expand）、glances（自适应 + 进程列表）、gtop/atop（简单/高密度表格）；结论写进 `FINDINGS.md §9`。
+- 调研 btop（固定网格）、bottom（可配置 widget + expand）、glances（自适应 + 进程列表）、gtop/atop（简单/高密度表格）；结论写进 `findings.md §9`。
 - 保留 btop 式单页网格，不加进程列表/标签页/布局文件；采纳 bottom 的 **expand 模式**：点击 CPU/内存/磁盘/网络面板铺满内容区，点击内容或标题栏 `[ 返回布局 ]` 恢复。
 - `monitor.PanelLines` 暴露单面板渲染；`app.focusPanel` 记录放大目标，标题栏按钮在放大态变成返回按钮（窄屏 `[返回]`/`[返]`）。Docker/Caddy/AI 的点击语义不变。
 

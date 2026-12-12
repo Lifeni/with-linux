@@ -1,10 +1,12 @@
-# PROGRESS.md — with-linux 进度与验证记录
+# progress.md — with-linux 进度与验证记录（历史归档）
 
-> 计划见 `PLAN.md`，调研结论见 `FINDINGS.md`。宣称「完成」前必须有本文件里的真实验证输出。
+> 计划见 `plan.md`，调研结论见 `findings.md`。宣称「完成」前必须有本文件里的真实验证输出。
+>
+> **归档说明（2026-12-12）**：记录截至 v0.6.0 发布，仅用于追溯当时的实现与真实验证输出，不再作为当前进度入口。
 
 ## 2026-09-25 · M0 只读调研（完成）
 
-- 旧面板源码 `usage-tui.js` 由用户拷入，移植信息逐条记录于 `FINDINGS.md` §1。
+- 旧面板源码 `usage-tui.js` 由用户拷入，移植信息逐条记录于 `findings.md` §1。
 - Charm 三件套 v2 模块确认，规范路径为 `charm.land/*`（github.com/charmbracelet/*/v2 的 go.mod 声明为 charm.land，直接引用会报 module path 不匹配——实测踩过一次后改用 charm.land）。
 - v2 API 与 v1 差异（读源码确认）：`Init() Cmd`；`View() View`；alt-screen / 鼠标模式在 `View` 字段上声明（`v.AltScreen`、`v.MouseMode = tea.MouseModeCellMotion`），无 `WithAltScreen`/`WithMouse*` 选项；鼠标消息 `MouseClickMsg`/`MouseReleaseMsg`/`MouseWheelMsg`/`MouseMotionMsg`（`Mouse{X, Y, Button, Mod}`）；`tea.Quit` 可直接作 Cmd 返回。
 - 目标平台 arm64/amd64；交叉编译走内建 `GOOS/GOARCH`（M3 实测）。
@@ -48,12 +50,12 @@ ok  	with-linux/internal/app	0.093s
 
 ## 2026-09-25 · 文档重命名（用户指令）
 
-- `findings.md`→`FINDINGS.md`、`task_plan.md`→`TASK_PLAN.md`、`progress.md`→`PROGRESS.md`（`AGENTS.md` 已是大写）；全部交叉引用（含 Go 注释里的 `FINDINGS.md §1.x`）已同步，grep 验证无小写残留。
+- `findings.md`→`findings.md`、`task_plan.md`→`TASK_plan.md`、`progress.md`→`progress.md`（`AGENTS.md` 已是大写）；全部交叉引用（含 Go 注释里的 `findings.md §1.x`）已同步，grep 验证无小写残留。
 
 ## 2026-09-25 · M2 用量面板（代码完成，待真实 API 实测）
 
 实现：`internal/usage/`（config.go 路径与读取 / fetch.go 取数与重试 / model.go 轮询与倒计时 / view.go 三列点阵）＋ app 框架集成（内容区渲染、状态栏文案与配色、消息转发、R 键转发）。
-移植对照 `FINDINGS.md` §1 逐条实现；渲染层验证了两个关键性质：点阵「只生长不熄灭」「自下而上密度递减」。
+移植对照 `findings.md` §1 逐条实现；渲染层验证了两个关键性质：点阵「只生长不熄灭」「自下而上密度递减」。
 
 ### 验证 3：单元测试（`go test ./...`）— 29/29 PASS
 
@@ -79,7 +81,7 @@ ok  	with-linux/internal/app	0.093s
 - 场景1 · 无效 key（真实 API `curl` 实测 401 `AuthError`）：
   `fetchDone err="KEY_INVALID"`（1.2s，认证错误不重试）→ `renderStatus "Key 无效（401）" sev=2`，帧里真实显示该文案
 - 场景2 · 网络不可达（`HTTPS_PROXY` 指向死端口）：
-  `fetchDone err="NETWORK"`（4.08s ＝ 3 次尝试 ＋ 2×2s 间隔，重试策略与 FINDINGS.md §1.3 一致）→ `renderStatus "连接失败 · 10s 后重试" sev=2`
+  `fetchDone err="NETWORK"`（4.08s ＝ 3 次尝试 ＋ 2×2s 间隔，重试策略与 findings.md §1.3 一致）→ `renderStatus "连接失败 · 10s 后重试" sev=2`
 - 验证方法教训（记录）：pty 抓帧判据脆弱（曾 3 次误判），按纪律质疑验证设计后改为**确定性日志判据**（临时 `WITHLINUX_DEBUG` 日志，验证后已删除）；帧只作展示。
 
 ### 验证 6：A2 真实数据实测（有效 key）— PASS 9/9
@@ -100,7 +102,7 @@ ok  	with-linux/internal/app	0.093s
 | 验收 | 结论 | 证据 |
 |------|------|------|
 | A1 骨架与交互 | ✅（差用户实机鼠标） | 单测 7/7（点击切 tab/点击空白不切/滚轮 clamp/键盘切换/退出）、pty 模拟鼠标序列渲染正常、resize 自适应单测 |
-| A2 用量数据 | ✅ 真实接口实测 | 200 响应 8%/45%/40% → 三列点阵密度、`[8%]`/`[45%]`/`[40%]`、`1h11m`/`2d10h`/`12d22h` 倒计时逐条核对、`60s 后刷新` 逐秒递减；格式对照 FINDINGS.md §1.4 移植 |
+| A2 用量数据 | ✅ 真实接口实测 | 200 响应 8%/45%/40% → 三列点阵密度、`[8%]`/`[45%]`/`[40%]`、`1h11m`/`2d10h`/`12d22h` 倒计时逐条核对、`60s 后刷新` 逐秒递减；格式对照 findings.md §1.4 移植 |
 | A3 错误处理 | ✅ 真实实测 401/网络失败；403 仅单测 | `Key 无效（401）`（真实 401 不重试 1.2s）、`连接失败 · 10s 后重试`（真实重试链 4.08s）；403 无真实 key 可造，httptest 覆盖 |
 | A4 配置缺失 | ✅ pty 实测 | `未配置 Key` ＋ 期望配置路径 ＋ 示例 JSON |
 
@@ -119,7 +121,7 @@ ok  	with-linux/internal/app	0.093s
 
 ## 2026-09-25 · v0.1.0 发版（GitHub）
 
-- 命令名 `wl`（`cmd/wl/` 结构）；标题改「With Linux」、状态栏按键提示大写（`Q`/`R`，`Q` 退出行为同步支持）；`TASK_PLAN.md`→`PLAN.md`；README 精简。
+- 命令名 `wl`（`cmd/wl/` 结构）；标题改「With Linux」、状态栏按键提示大写（`Q`/`R`，`Q` 退出行为同步支持）；`TASK_plan.md`→`plan.md`；README 精简。
 - 验证：`go test ./...` 全绿（q/Q 双退出键）、A2 smoke PASS 7/7（帧实证新标题与提示）。
 - 仓库 https://github.com/Lifeni/with-linux（公开，MIT，GitHub 已识别）；Release v0.1.0 附 `with-linux-linux-{amd64,arm64}` 两个全静态产物。
 - 安装了 `gh` 2.23.0；并完成 GitHub 登录（设备码流程由用户完成）。
@@ -183,7 +185,7 @@ ok  	with-linux/internal/app	0.093s
   - `internal/app`：标签列表 → `{OpenCode Go 用量, 设置}`；按键/鼠标按 `active` **显式分发**（未引入接口/注册机制，守章程「不约定任何接口」）；编辑态下全局键让位给输入框（`Ctrl+C` 仍退出整个程序）；`settings.SavedMsg` → `usage.RefreshMsg`；切标签时 `settings.Reload()`（重读配置并退出编辑态）；状态栏左侧提示与右侧状态随标签变；其余异步消息（每秒 tick / 取数完成 / 输入框 Blink）**同时**喂给两个页面 → 切到设置页时用量轮询不中断。
   - `cmd/wl`：`version` / `commit` / `date` 三个可注入变量；`--version` 与「关于」共用 `meta.Current`。
   - 打包：`scripts/mkdeb.sh` 从 git 取短哈希（脏树加 `-dirty`）与构建日期并注入；`.goreleaser.yaml` 补 `{{.Commit}}` / `{{.Date}}`。
-  - 新依赖：`charm.land/bubbles/v2 v2.2.1`（`textinput`）＋传递依赖 `github.com/atotto/clipboard v0.1.4`；API 与 pty 踩坑记入 `FINDINGS.md §2.1 / §2.2`。
+  - 新依赖：`charm.land/bubbles/v2 v2.2.1`（`textinput`）＋传递依赖 `github.com/atotto/clipboard v0.1.4`；API 与 pty 踩坑记入 `findings.md §2.1 / §2.2`。
 
 ### 验证 10：单测 ＋ pty 冒烟（开发构建） — PASS
 
@@ -201,7 +203,7 @@ ok  	with-linux/internal/app	0.093s
 ### 验证 12：提交 ＋ 自动装到本机（新工作流） — PASS
 
 - **提交前敏感信息扫描抓到两处泄露并已清理**：`internal/settings/settings_test.go` 的测试 key 直接抄了真实 key 的前 30 个字符、`AGENTS.md` 的掩码示例抄了真实 key 的后 4 个字符。已改成明显假值（`oc_sk_fake_key_for_tests_0123`、掩码示例 `oc_sk_aa…zz99`），并在章程「设置页 · Key 显示」补一句「文档/代码示例一律用明显假值」。
-- 当时认为两组旧 key 搜索片段没有历史命中；2026-09-28 后续复核发现它们已被 `dcf866e` 提交进 `PROGRESS.md`，因此**历史仍含旧 key 片段**。当前工作树已删除这些具体值，但必须把对应 key 视为已泄露并轮换；是否重写远端历史由用户决定，不能只靠删工作树解决。另把 `PROGRESS.md` 里残留的家目录路径改成 `~/go/bin`（`/with-linux` 等构建产物本就在 `.gitignore`，`config.json`、`usage-tui.js` 也在）。
+- 当时认为两组旧 key 搜索片段没有历史命中；2026-09-28 后续复核发现它们已被 `dcf866e` 提交进 `progress.md`，因此**历史仍含旧 key 片段**。当前工作树已删除这些具体值，但必须把对应 key 视为已泄露并轮换；是否重写远端历史由用户决定，不能只靠删工作树解决。另把 `progress.md` 里残留的家目录路径改成 `~/go/bin`（`/with-linux` 等构建产物本就在 `.gitignore`，`config.json`、`usage-tui.js` 也在）。
 - **工作流新增两条**（用户 2026-09-28 要求，写进 `AGENTS.md §3`）：**8. 改完自动装到本机**（`mkdeb.sh` ＋ `apt install --reinstall`，并对**已安装的** `/usr/bin/wl` 复验）、**9. 提交前扫敏感信息**。
 - 提交：`396fc1c feat: 设置页 —— 编辑 API Key 写回配置 ＋ 关于构建信息（A5）`，工作区干净。
 - 自动安装：`VERSION=0.1.2-dev bash scripts/mkdeb.sh arm64` → `sudo apt install --reinstall` → `Setting up with-linux (0.1.2-dev)`；`command -v wl` → `/usr/bin/wl`；`wl --version` → `wl 0.1.2-dev`；`/usr/bin/wl` 与 `dist/pkg/wl-linux-arm64` sha256 一致（`6f765c45…`）；`dpkg -V` 无差异。
@@ -303,7 +305,7 @@ ok  	with-linux/internal/app	0.093s
 ### 安全事件遗留
 
 - 当前工作树已不再包含已知旧 key 搜索片段；`git grep` 对这两个具体片段无命中。
-- `git log --all -S...` 证明旧片段仍存在于历史提交 `dcf866e` 的 `PROGRESS.md`。删除当前行不能清除远端历史。**必须轮换对应 API Key**；是否用 `git filter-repo` 重写历史并 force-push 需用户另行确认，本次未执行破坏性 Git 操作。
+- `git log --all -S...` 证明旧片段仍存在于历史提交 `dcf866e` 的 `progress.md`。删除当前行不能清除远端历史。**必须轮换对应 API Key**；是否用 `git filter-repo` 重写历史并 force-push 需用户另行确认，本次未执行破坏性 Git 操作。
 
 ## 2026-09-28 · 发布 v0.2.1（用户指令）
 
@@ -324,7 +326,7 @@ ok  	with-linux/internal/app	0.093s
 ## 2026-10-05 · Command Code 用量页（用户指令；范围扩张已确认，验收 A6）
 
 - 指令原文：「我想加两个功能，分别是 commandCode 的用量显示和 mimotokenplan 的用量显示，你先调研一下支不支持」→ 调研后用户：「先做 commandcode」。
-- **调研结论**：Command Code 有可用端点（`Authorization: Bearer <key>`）；MiMo TokenPlan 只有小米账号 Cookie 登录态、无 API key，暂缓（见 `FINDINGS.md` §6 与对话记录）。
+- **调研结论**：Command Code 有可用端点（`Authorization: Bearer <key>`）；MiMo TokenPlan 只有小米账号 Cookie 登录态、无 API key，暂缓（见 `findings.md` §6 与对话记录）。
 - 用户拍板：key 来源＝**只用 with-linux 配置文件**新增的 `commandCodeApiKey`；允许只读探测真实端点；用量页**复用三列点阵**。
 - **范围扩张**：先改章程（`AGENTS.md`：`A6`、约束「数据获取（Command Code）」、界面布局 tab 栏与设置页），再实现。
 - 实现：
@@ -404,7 +406,7 @@ ok  	with-linux/internal/app	0.093s
 ### 修复：100% 用量点阵未填满（2026-10-06，用户反馈 bug）
 
 - 现象：用量到 100% 时点阵整列看着没满，顶部几行稀疏。排查：`litRow` 的顶部 ramp（渐变段 `clamp(round(H*0.16),4,16)`）固定在填充区顶部，100% 时被削成稀疏——与旧 `usage-tui.js` 行为一致，非移植偏差，属设计导致的观感问题（矮终端 ramp 最小 4 行，100% 看着只有六七成满）。
-- 改法：`internal/gauge` 中当 `math.Round(w.Percent) >= 100`（与标签取整一致，`≥99.5%` 即显示 `[100%]`）时把该列 `ramp` 置 0，整列实心；`<100%` 的渐变行为不变。有意偏离旧实现，已记 `FINDINGS.md §1.4`、`CHANGELOG.md [Unreleased].Fixed`。
+- 改法：`internal/gauge` 中当 `math.Round(w.Percent) >= 100`（与标签取整一致，`≥99.5%` 即显示 `[100%]`）时把该列 `ramp` 置 0，整列实心；`<100%` 的渐变行为不变。有意偏离旧实现，已记 `findings.md §1.4`、`CHANGELOG.md [Unreleased].Fixed`。
 - 验证 24 — PASS：
   - `gofmt -l cmd internal` 无输出；`go mod tidy` 无 diff；`go vet ./...` 干净；`go test ./...` 全 `ok`。
   - 新增用例：`TestFullPercentColumnHasNoDimDots`（多宽度/高度下 100% 全列无暗点）、`TestRampCancelsAtRoundedFull`（99.5%→无暗点、99.4%/98%/50%→仍有暗点）。渲染实测（height 12/20/30）：100% 列整列 `●`，50% 列保留渐变。
@@ -427,18 +429,18 @@ ok  	with-linux/internal/app	0.093s
 
 - 用户两轮指令：① 「类似 btop 的系统监视功能，不需要选择应用操作，只要有监控图表和数据；需要 CPU、内存、网络、磁盘」；② 「去掉上方 tab 栏；把两个提供商的用量合并进系统状态页、展示小一点；整个界面的点阵统一成 btop 那种；设置页改成快捷键或右上角按钮打开，进去后可选两个提供商是否展示；不展示时空位由其他监控信息自动填充、尺寸自适应」。**属范围扩张＋章程重写，已逐条确认**。
 - 拍板的决定（AskUserQuestion）：braille 曲线／附加指标＝温度＋负载＋运行时长＋每核占用＋Swap／**行式网格**布局／用量用**横向 braille 计量条**／设置入口＝右上角按钮 ＋ 快捷键 `s`／设置页只有 `Esc` 返回、`q` 仍退出程序／1 秒采样、保留 2 分钟历史。**第一轮定的 `showMonitor` 开关被第二轮作废**（监控页成为唯一主页面，无从隐藏）。
-- 只读调研（写进 `FINDINGS.md §7`）：目标机 RK3588／8 核／7.5 GiB／NVMe；`/proc/{stat,loadavg,uptime,meminfo,net/dev,net/route,diskstats,self/mounts}` 与 `/sys/class/thermal`（7 个 zone）全部可用；实测确认四个坑——内存必须用 `MemAvailable`（本机 `MemFree` 只有 303 MB／7.5 GB，用错会显示 96%）、12 个网卡里只有 1 个物理网卡（主网卡按 `/proc/net/route` 的默认路由选）、`diskstats` 要滤掉 loop/ram/mtdblock 且分区不重复计、挂载点要按 `st_dev` 去重（本机 `/var/log.hdd` 与 `/` 同设备）；`diskstats` 的 util 字段是**第 13 列**（先前 PLAN 里误记为第 10 列，已改正）。
-- 字符宽度实测：braille／方块／半块字符在 `runewidth@v0.0.27` 与 `lipgloss/v2@v2.0.6` 下每字符宽度均为 1、非 ambiguous → 现有窄屏截断逻辑可直接复用（`FINDINGS.md §7.5`）。
-- `PLAN.md`：新增 M8 段（M8.0 调研表／M8.1 新界面结构样张／M8.2 包结构（新增 `sysstat`、`chart`、`grid`、`monitor`，删除 `gauge`，`usage`/`cmdusage` 去渲染化，`app` 缩成两视图切换器）／M8.3 行式网格与自动填充规则／M8.4 九步实施顺序／M8.5 完成定义／M8.6 章程 14 条改动清单／M8.7 九项风险），状态行标注 M8 为提案。
+- 只读调研（写进 `findings.md §7`）：目标机 RK3588／8 核／7.5 GiB／NVMe；`/proc/{stat,loadavg,uptime,meminfo,net/dev,net/route,diskstats,self/mounts}` 与 `/sys/class/thermal`（7 个 zone）全部可用；实测确认四个坑——内存必须用 `MemAvailable`（本机 `MemFree` 只有 303 MB／7.5 GB，用错会显示 96%）、12 个网卡里只有 1 个物理网卡（主网卡按 `/proc/net/route` 的默认路由选）、`diskstats` 要滤掉 loop/ram/mtdblock 且分区不重复计、挂载点要按 `st_dev` 去重（本机 `/var/log.hdd` 与 `/` 同设备）；`diskstats` 的 util 字段是**第 13 列**（先前 PLAN 里误记为第 10 列，已改正）。
+- 字符宽度实测：braille／方块／半块字符在 `runewidth@v0.0.27` 与 `lipgloss/v2@v2.0.6` 下每字符宽度均为 1、非 ambiguous → 现有窄屏截断逻辑可直接复用（`findings.md §7.5`）。
+- `plan.md`：新增 M8 段（M8.0 调研表／M8.1 新界面结构样张／M8.2 包结构（新增 `sysstat`、`chart`、`grid`、`monitor`，删除 `gauge`，`usage`/`cmdusage` 去渲染化，`app` 缩成两视图切换器）／M8.3 行式网格与自动填充规则／M8.4 九步实施顺序／M8.5 完成定义／M8.6 章程 14 条改动清单／M8.7 九项风险），状态行标注 M8 为提案。
 - `AGENTS.md`：按 M8.6 的 14 条改完——§1 一句话目标（标题栏＋网格＋状态栏，tab 结构作废）／定位（改为「以系统状态仪表盘为主页面的工具箱」）／扩展性（新工具默认作为系统状态页的面板）／配置（`showOpenCode`/`showCommandCode` 语义改为控制面板，采样间隔不进配置）；非目标删两条（系统状态、一屏总览页）；**A1 重写**、**A2/A6 重写**（「三列点阵、与旧实现展示格式一致」作废）、A3/A4/A5/A7 改写、**新增 A8（系统状态）与 A9（布局自适应）**；约束新增「数据获取（系统监控）」「系统状态页只读、不采集进程」「采样固定 1 秒」；界面布局整段重写（标题栏含温度/运行时长/负载与可点击设置按钮、三行网格、统一 braille 画法与旧点阵作废、自动量程、全局键、无动画条款重写）；设置页改入口与返回键、勾选框语义改为「控制该提供商面板是否在系统状态页展示」。
-- `FINDINGS.md`：新增 §7（7.1 CPU/负载/运行时长、7.2 内存与 Swap、7.3 网络、7.4 磁盘与温度、7.5 字符宽度与 braille 画法、7.6 采样开销），逐字段映射 ＋ 本机实测数值 ＋ 过滤规则。
+- `findings.md`：新增 §7（7.1 CPU/负载/运行时长、7.2 内存与 Swap、7.3 网络、7.4 磁盘与温度、7.5 字符宽度与 braille 画法、7.6 采样开销），逐字段映射 ＋ 本机实测数值 ＋ 过滤规则。
 - 本步**只改文档、不动代码**，故不重打包、不装 deb（`/usr/bin/wl` 仍为 `0.3.1~dev`，行为未变）；`CHANGELOG.md` 待代码落地时一并加条目。
 
 ### 验证 26：文档改动范围与代码树未受影响 — PASS
 
-- `git diff --stat` → 只有 `AGENTS.md`（+79/−40 行区间内改动）、`FINDINGS.md`（+60）、`PLAN.md`（+137）三个文件，共 `3 files changed, 236 insertions(+), 40 deletions(-)`；`git status --short` 无未跟踪文件。
+- `git diff --stat` → 只有 `AGENTS.md`（+79/−40 行区间内改动）、`findings.md`（+60）、`plan.md`（+137）三个文件，共 `3 files changed, 236 insertions(+), 40 deletions(-)`；`git status --short` 无未跟踪文件。
 - `gofmt -l cmd internal scripts` 无输出；`go build ./...` OK；`go vet ./...` OK；`go test ./...` 八个包全 `ok`（`cmd/wl`、`app`、`cmdusage`、`config`、`gauge`、`meta`、`settings`、`usage`）→ 证实本步没碰代码。
-- 敏感信息扫描（工作流第 9 条）：`AGENTS.md`/`FINDINGS.md`/`PLAN.md` 中家目录、主机名、私网地址均无命中；`\bpi\b` 唯一命中是既有的第三方包名 `pi-commandcode-provider`（非主机名）；`you` 的命中全部来自标识符 `tabLayoutFor` 里的 `la-you-t`（假阳性）。M8.1 样张里的主机名占位写成 `<主机名>`/`host`，未落真实值。
+- 敏感信息扫描（工作流第 9 条）：`AGENTS.md`/`findings.md`/`plan.md` 中家目录、主机名、私网地址均无命中；`\bpi\b` 唯一命中是既有的第三方包名 `pi-commandcode-provider`（非主机名）；`you` 的命中全部来自标识符 `tabLayoutFor` 里的 `la-you-t`（假阳性）。M8.1 样张里的主机名占位写成 `<主机名>`/`host`，未落真实值。
 - 残留 `tab`／`顶栏`／`三列点阵` 字样已逐条核对：`AGENTS.md` 里剩下的 8 处全是**历史标注或作废说明**（如「原『顶部工具 tab 栏』结构作废」「取代原顶部 tab 栏」），无与新结构矛盾的活条款。
 - 未做：`go test -race`（本机 TSAN 仍受 VMA 限制，同验证 16/23/25）；本次无代码变更，交由 CI 在后续代码步骤覆盖。
 
@@ -446,7 +448,7 @@ ok  	with-linux/internal/app	0.093s
 
 - 新增 `internal/sysstat`（7 个源文件 838 行 ＋ 7 个测试文件 1101 行、47 个用例）：`Collector{Root}` 复用并保存上次原始计数，`Read()` 一次采样。CPU（`/proc/stat` 求差、guest/guest_nice 不重复计、核数按 `cpuN` 行数、离线核按 0% 记以保住核号对齐）、负载、运行时长、内存与 Swap（**used = MemTotal − MemAvailable**；`MemAvailable` 缺失退回 `MemFree+Buffers+Cached`，连 `MemFree` 都没有就不猜）、网络（名字过滤 ＋ `operstate` 二次过滤 ＋ 默认路由选主网卡 ＋ 计数器回绕按 0）、磁盘（只留整盘设备、扇区 ×512、util 用第 13 列并钳到 100）、挂载点（fstype 白名单 ＋ `st_dev` 去重 ＋ 八进制转义解码）、温度（优先 type 含 soc/cpu 的 zone，符号链接 zone 也能读）。**单项失败 → `HasData=false`，不是错误**；只有 `Root/proc` 不存在才返回 error。
 - 测试留了两个缝：`Collector.statfs`（fixture 里的挂载点在真实文件系统上不存在）与 `Collector.now`（固定两次采样间隔，速率断言不必用容差）。fixture 形状取自目标机实测：12 个网卡（含 docker/veth/br 噪声）、9 行 diskstats（含 loop/ram/zram/mtdblock/dm-/分区）、7 行 mounts（含同设备 bind mount 与带 `\040` 的路径）、7 个 thermal zone。
-- 实现中改正了两条调研结论（已回写 `FINDINGS.md §7.3/§7.4`）：① `/proc/net/route` 的 **Metric 是十进制**（Destination/Gateway/Mask 才是 `%08X` 十六进制），按十六进制解析会在多条默认路由时选错网卡；② `/var/log`（`zram1`，fstype `ext4`）**会**被白名单保留——先前 FINDINGS 写「不在白名单，自然滤掉」是错的（白名单只看 fstype）。
+- 实现中改正了两条调研结论（已回写 `findings.md §7.3/§7.4`）：① `/proc/net/route` 的 **Metric 是十进制**（Destination/Gateway/Mask 才是 `%08X` 十六进制），按十六进制解析会在多条默认路由时选错网卡；② `/var/log`（`zram1`，fstype `ext4`）**会**被白名单保留——先前 FINDINGS 写「不在白名单，自然滤掉」是错的（白名单只看 fstype）。
 - 磁盘百分比口径改成 df 的 `used/(used+avail)`：`used/total` 会系统性偏低（ext4 默认给 root 保留 5%），磁盘快满时差得最多，而用户就是拿 df 对数的。渲染时对磁盘百分比向上取整以对齐 df（其余指标四舍五入），已记进 FINDINGS §7.4。
 
 ### 验证 27：单测 ＋ 真实对数 ＋ 静态检查 — PASS（race 受环境限制）
@@ -479,7 +481,7 @@ ok  	with-linux/internal/app	0.093s
   - `FitFields`（超宽时**从右边成对丢字段**，不是截断）、`ClampLines`/`clampTo`/`padTo`、`PctStyle`（≥85 红 / ≥60 琥珀 / 其余蓝，与原三列点阵同一套阈值）。
   - 格式化：`Bytes`（<1024 带 `B` 单位）、`Rate`、`Pct`（四舍五入）、`PctCeil`（只有磁盘用，对齐 df）、`Dur`、`Temp`、`Load`、`NiceCeil`/`AutoMax`（自动量程圆整到 1/2/5×10ⁿ）。
 - **样张**：临时探针 `WL_SAMPLE=1 go test -run TestSamplePage`，用**真实** `/proc` 读数 ＋ 模拟历史曲线渲了 4 种尺寸（100×28 全开、100×28 两个用量面板都关、60×24、100×14）；跑完已删、未入库。结论：**braille 字形在用户终端正常显示**（曲线、计量条、线框都对），线框不折行；开 4 个 `yes` 制造负载后 CPU 总占用 51–52%、每核显示 4 条 `⣿` ＋ 4 条 `⣀`、温度从 39 °C 升到 50 °C，与负载相符；关掉两个用量面板后上面四块自动变高、不留空白（用户第 5 点）。
-- 样张暴露的 4 个问题已回写 `PLAN.md M8.3` 第 9–12 条：① 自动量程要有下限（否则 ↓249 B/s 的空闲链路被放大成满屏曲线，看着像出事）；② 行高要按面板实际需要收敛（用量行只需 5 行，按权重分到 6 行就在底部留空白）；③ 宽度不足时丢字段而不是截数字（样张里出现过 `21G/231G 10`，百分号被截掉比整段不显示更糟）；④ `Bytes` 对 <1024 要带单位（否则「量程 500/s」看不出是字节）。
+- 样张暴露的 4 个问题已回写 `plan.md M8.3` 第 9–12 条：① 自动量程要有下限（否则 ↓249 B/s 的空闲链路被放大成满屏曲线，看着像出事）；② 行高要按面板实际需要收敛（用量行只需 5 行，按权重分到 6 行就在底部留空白）；③ 宽度不足时丢字段而不是截数字（样张里出现过 `21G/231G 10`，百分号被截掉比整段不显示更糟）；④ `Bytes` 对 <1024 要带单位（否则「量程 500/s」看不出是字节）。
 - 另修一处线框缺陷：标题后少一个空格（`╭─ CPU───` 应为 `╭─ CPU ───`）。
 
 ### 验证 28：单测 ＋ 静态检查 ＋ 双架构 ＋ 样张 — PASS（race 受环境限制）
@@ -487,7 +489,7 @@ ok  	with-linux/internal/app	0.093s
 - `gofmt -l cmd internal scripts` 无输出；`go mod tidy` 后 `go.mod`/`go.sum` 无 diff（**零新依赖**）；`go vet ./...` OK；`go test -count=1 ./...` 十个包全 `ok`（`chart` 34 例、`sysstat` 47 例）。
 - 双架构交叉编译 `CGO_ENABLED=0 GOOS=linux GOARCH={amd64,arm64} go build -trimpath ./cmd/wl` 均 OK。
 - `go test -race` 本机仍 `FATAL: Found 39 - Supported 48`（TSAN/VMA 环境限制，同验证 16/23/25/27），交 CI 跑。
-- 样张已贴给用户过目；**字形是否可接受由用户拍板**，若终端字体缺 braille 字形，按 `PLAN.md M8.7-1` 只换字形映射表退回方块字符。
+- 样张已贴给用户过目；**字形是否可接受由用户拍板**，若终端字体缺 braille 字形，按 `plan.md M8.7-1` 只换字形映射表退回方块字符。
 - 本步仍只加新包、未接线，二进制行为不变 → 不重打包、不装 deb。
 
 ## 2026-10-12 · M8 第 4 步：`internal/grid` 行式网格布局
@@ -607,7 +609,7 @@ ok  	with-linux/internal/app	0.093s
 
 - `gofmt -l cmd internal scripts` 无输出；`go mod tidy` 无 diff；`go vet ./...` OK；`go test -count=1 ./...` 11 个包全 ok、**223 个用例**；双架构 `CGO_ENABLED=0` 交叉编译 OK。
 - `go test -race` 本机仍 `FATAL: ThreadSanitizer: unsupported VMA range`（同验证 16/23/25/27–31），交 CI。
-- 工作区：`AGENTS.md`/`FINDINGS.md`/`PLAN.md`/`PROGRESS.md`/`README.md`/`CHANGELOG.md` ＋ 代码改动（17 个已跟踪文件、4 个新包）；**尚未提交**，等用户指令。
+- 工作区：`AGENTS.md`/`findings.md`/`plan.md`/`progress.md`/`README.md`/`CHANGELOG.md` ＋ 代码改动（17 个已跟踪文件、4 个新包）；**尚未提交**，等用户指令。
 
 ## M8 收尾状态
 
@@ -697,8 +699,8 @@ ok  	with-linux/internal/app	0.093s
 
 - 用户确认：Docker 面板增加**日志查询**；Caddy 按建议**只做状态＋热重载**，不做启停；设置、Docker、Caddy 全部改为灰化背景上的居中弹窗；宽屏布局按「内存/磁盘/Docker/Caddy 一行，网络/AI 一行」重排。
 - `AGENTS.md`：重写 A1/A5/A8/A9，新增 A10；更新只读约束（唯三写操作）、数据获取（Docker/Caddy）、弹窗渲染与安全边界、设置/Docker/Caddy 弹窗规格、键位与窄屏回退。原独立设置视图和 `[ 返回 ]` 作废。
-- `PLAN.md`：M9 范围、布局、弹窗系统、数据模型、实施顺序、完成定义、章程清单与风险落盘。
-- `FINDINGS.md`：新增 §8（Docker Engine API 统计/日志/动作、Caddy admin API/systemd/reload、lipgloss Canvas 遮罩、120 列断点）。
+- `plan.md`：M9 范围、布局、弹窗系统、数据模型、实施顺序、完成定义、章程清单与风险落盘。
+- `findings.md`：新增 §8（Docker Engine API 统计/日志/动作、Caddy admin API/systemd/reload、lipgloss Canvas 遮罩、120 列断点）。
 - **尚未改代码**；下一步 M9 第 2 步：弹窗遮罩原语 + 设置弹窗化。
 
 ## 2026-10-20 · M9 完成：Docker/Caddy ＋ btop 布局 ＋ 弹窗化
@@ -839,7 +841,7 @@ ok  	with-linux/internal/app	0.093s
 
 ### 调研
 
-- 搜索并对照 btop、bottom（btm）、glances、gtop、atop 的布局：btop 是固定网格，bottom 是 widget 化布局并带 **expand 模式**，glances 自适应尺寸并带进程列表；结论写入 `FINDINGS.md §9`。
+- 搜索并对照 btop、bottom（btm）、glances、gtop、atop 的布局：btop 是固定网格，bottom 是 widget 化布局并带 **expand 模式**，glances 自适应尺寸并带进程列表；结论写入 `findings.md §9`。
 - 决策：保留现有 btop 式单页网格，采纳 bottom 的 expand 模式；不加入进程列表、可编辑布局文件或标签页（超出非目标）。
 
 ### 实现
@@ -1338,7 +1340,7 @@ ok  	with-linux/internal/app	0.093s
 
 - 根目录新增 `VERSION`，内容为 `0.5.4`；本地开发包默认读取该文件，开发期小改动不再递增版本，只有用户明确宣布正式发版时才升号。
 - `scripts/mkdeb.sh` 在未传 `VERSION` 环境变量时先读仓库根 `VERSION`，再回退最近 tag ＋ `~dev`／`dev`；环境变量仅保留为临时覆盖。
-- `AGENTS.md`、`docs/work/PLAN.md`、README 开发段同步固定版本策略；`CHANGELOG.md` 将 M40–M44 的未发布内容归入 `[0.5.4] - 2026-11-19`，`web/version.txt` 同步为 `v0.5.4`。
+- `AGENTS.md`、`docs/archive/plan.md`、README 开发段同步固定版本策略；`CHANGELOG.md` 将 M40–M44 的未发布内容归入 `[0.5.4] - 2026-11-19`，`web/version.txt` 同步为 `v0.5.4`。
 
 ### 验证
 

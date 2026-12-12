@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 文档
+
+- 补充项目卡与简短安全边界说明，将已完成计划移入归档，并统一普通文档为小写短横线命名。
+
 ## [0.6.0] - 2026-12-05
 
 ### Changed
@@ -225,7 +229,7 @@
 ### Changed
 
 - 左上角标题改为 `With Linux`；状态栏按键提示改大写（`Q` 退出、`R` 刷新）
-- `TASK_PLAN.md` 重命名为 `PLAN.md`；README 精简
+- `TASK_plan.md` 重命名为 `plan.md`；README 精简
 - Go 模块路径改为 `github.com/Lifeni/with-linux`
 
 ## [0.1.0] - 2026-09-25

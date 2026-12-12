@@ -2,6 +2,18 @@
 
 > 本文件是「工作流指令 ＋ 项目信息」。项目章程（目标 / 非目标 / 验收标准 / 约束 / 界面布局）已经用户逐节确认，任何改动需用户点头。
 
+## 项目卡
+
+- **产品名**：With Linux。
+- **定位**：通过 SSH 按需启动的 Linux 终端控制面板。
+- **平台**：`linux/amd64`、`linux/arm64`，单文件交付。
+- **许可证与可见性**：MIT；公开仓库。
+- **发布通道**：应用版本使用 `vX.Y.Z` tag，由 GoReleaser 发布 `.deb`、`.rpm`、`.tar.gz` 与校验和。
+- **数据边界**：配置和 API Key 保存在本机 JSON；网络请求只发往配置启用的用量服务；Docker 与 Caddy 操作只访问本机接口。
+- **文档入口**：`docs/README.md`、`CHANGELOG.md`、`SECURITY.md`、`docs/work/known-issues.md`。
+- **最低验证**：格式、模块一致性、`go vet ./...`、`go test ./...`、race 测试与双架构交叉构建。
+- **分支与发布**：日常开发在 `main` 和短生命周期分支；PR/push 跑 CI，推送 `v*` tag 才发布。
+
 ## 1. 项目信息
 
 - **项目名**：`with-linux`
@@ -15,7 +27,7 @@
 - **配置**：单个 JSON，`$XDG_CONFIG_HOME/with-linux/config.json`（默认 `~/.config/with-linux/config.json`），字段按提供商区分：`openCodeApiKey`（OpenCode Go 用量）与 `commandCodeApiKey`（Command Code）；另有两个 AI 展示开关 `showOpenCode` / `showCommandCode`（2026-10-06 追加），控制两个提供商的用量面板是否出现在系统状态页（**2026-10-11 语义随结构重构调整**：原「是否出现在顶栏」作废，字段名与 nil 推导规则不变）。2026-11-17 追加六个系统/服务面板开关 `showCPU` / `showMemory` / `showNetwork` / `showDisk` / `showDocker` / `showCaddy`：缺省（nil）表示显示，显式 `false` 才隐藏。2026-11-19 追加顶层 `layoutShares`：保存拖动后的面板轨道尺寸/比例，键是稳定的宽/窄屏分隔标识；启动时恢复，非法条目或与当前轨道数不匹配的记录忽略。系统状态采样间隔固定 1 秒，**不进配置**。
 - **配置迁移（2026-10-05）**：打开新版时把旧配置里通用的 `apiKey` 一次性改写为 `openCodeApiKey`，并删除旧字段（其他未知字段保留）；无该字段、文件缺失或 JSON 损坏时不做任何动作。
 - **配置错误语义（2026-09-28 修复）**：文件缺失表示「未配置 Key」；JSON 损坏与文件无法读取必须分别提示，不能伪装成未配置。损坏 JSON 被设置弹窗保存修复前，原文件自动备份为 `config.json.bak`（已有备份时递增为 `.bak.1` 等），不得静默覆盖。
-- **文档体系**：本文件 `AGENTS.md`；复杂流程用 `docs/work/PLAN.md` / `docs/work/FINDINGS.md` / `docs/work/PROGRESS.md` 三件套。
+- **文档体系**：本文件 `AGENTS.md`；现行调研在 `docs/work/findings.md`，已知限制在 `docs/work/known-issues.md`；截至 v0.6.0 的完整计划与逐里程碑记录已归档到 `docs/archive/`。
 
 ## 2. 项目章程（用户已确认，2026-09-25；追加见条目内标注）
 
@@ -39,7 +51,7 @@
 ### 验收标准（EARS，v1 完成定义）
 
 - **A1（骨架与交互，2026-10-11 结构重构后重写；2026-10-20 鼠标化；2026-10-22 放大态丰富/静默键盘补齐；2026-11-17 全面板开关/可拖拽边框；2026-11-19 布局记忆；2026-12-04 自动主题/帮助浮层；2026-12-05 窄屏整页滚动）**：当用户在 SSH 终端里运行 `wl` 时，系统应当呈现「标题栏（第 0 行）＋ 系统状态网格（其余行）」的 TUI，**不再有顶部 tab 栏，也不再存在底部状态栏/快捷键栏**；主页面按设置开关展示 CPU／内存／网络／磁盘、Docker／Caddy 状态卡与可见的 AI 用量面板，并根据终端背景颜色自动选用深色或浅色主题（终端不响应时默认深色）。**设置按钮位于标题栏右上角**；点击它打开设置弹窗；点击 Docker／Caddy 状态卡打开对应弹窗；点击 AI 用量面板（尤其是错误态）立即重试对应提供商。所有可见入口和操作保持鼠标可用，同时注册**不显示按键提示**的快捷操作：主页面 `q/Q/Ctrl+C/Esc` 退出，`s/d/c` 打开设置/Docker/Caddy，`r` 刷新全部可轮询数据，`?` 打开按需帮助浮层，方向键/PgUp/PgDn/Home/End 滚动；无弹窗但面板处于放大态时 `Esc` 先返回布局。弹窗内 `Esc` 关闭整个弹窗，`q/Q/Ctrl+C` 退出应用，`r` 刷新当前内容，方向/翻页键滚动或选择容器行；设置输入框、日志过滤框和 Caddyfile 搜索框中普通字符（包括 `?`）仍是文本。**点击 CPU／内存／磁盘／网络面板的标题行可把它放大到整屏**（bottom 的 expand 模式），点击内容区或标题栏 `[ 返回布局 ]` 恢复；**拖动相邻面板之间的内部共享边框可改变宽或高**——垂直边框调左右宽度、水平边框调上下高度，热区只取左侧/上侧面板的 1 格边框并优先于卡片/标题点击，拖动中高亮、释放后把比例写入配置并在下次启动恢复；弹窗打开、面板放大、宽 <60 单列紧凑时禁用，打开弹窗、终端 resize 或切换面板开关会结束当前拖动。放大态应增加历史图或明细以利用额外宽高，不得把主页面小块机械拉开留白。弹窗打开时底层页面保留并**整屏灰化、不可操作**，采样与可见性需要的轮询继续；**点击弹窗外侧或按 Esc 直接关闭弹窗**。鼠标滚轮和键盘均可滚动；**宽屏主页面恰好一屏，窄屏主页面允许高于一屏并整页纵向滚动**；终端 resize 时网格自动重排，任何宽度下都不折行；所有面板关闭时主内容区居中显示「所有面板已隐藏」提示，设置入口仍可用。**隐藏的 AI／Docker／Caddy 面板暂停自动轮询；打开对应管理弹窗立即刷新一次，并在弹窗存在期间保持轮询**。
-- **A2（OpenCode 用量，2026-10-11 重写展示）**：当系统状态页展示 OpenCode 面板且配置里的 `openCodeApiKey` 有效时，系统应当轮询 `GET https://opencode.ai/zen/go/v1/usage`，在该面板内以横向实心计量条（`■`）显示 rolling（5 小时窗）/ weekly / monthly 三个窗口的用量百分比与重置倒计时。**原「三列点阵进度、展示格式与已有零依赖面板一致」的要求作废**（画法统一见「界面布局 · 统一画法」）；取数逻辑、错误码与重试策略仍照旧实现逐条移植（`docs/work/FINDINGS.md §1`）。
+- **A2（OpenCode 用量，2026-10-11 重写展示）**：当系统状态页展示 OpenCode 面板且配置里的 `openCodeApiKey` 有效时，系统应当轮询 `GET https://opencode.ai/zen/go/v1/usage`，在该面板内以横向实心计量条（`■`）显示 rolling（5 小时窗）/ weekly / monthly 三个窗口的用量百分比与重置倒计时。**原「三列点阵进度、展示格式与已有零依赖面板一致」的要求作废**（画法统一见「界面布局 · 统一画法」）；取数逻辑、错误码与重试策略仍照旧实现逐条移植（`docs/work/findings.md §1`）。
 - **A3（错误处理，2026-10-11 微调显示位置；2026-10-20 去状态栏；2026-11-06 倒计时/重试反馈）**：当接口返回 401、403 或网络请求失败时，系统应当在**面板内居中显示短错误文案、下一次自动重试的秒数倒计时与「点击面板重试」入口**；点击面板立即重试，请求进行期间文案切换为居中的「正在重试…」。自动重试继续按旧实现策略轮询，TUI 不崩溃、不退出。没有底部状态栏承载长文案。
 - **A4（配置，2026-10-11 改写；2026-10-20 设置入口弹窗化/去状态栏）**：当配置文件不存在或 `openCodeApiKey` / `commandCodeApiKey` 为空时，对应面板应当显示「未配置 Key」短文案与「点击面板重试」提示；完整配置文件路径显示在设置弹窗的「配置文件」行，而不是崩溃或显示假数据。
 - **A5（设置弹窗，2026-09-28 追加，属范围扩张；2026-10-20 鼠标化；2026-10-22 静默 Esc/收窄）**：当用户点击**标题栏右上角**的 `[ 设置 ]` 或按 `s` 时，系统应当在灰化背景上居中打开设置弹窗，允许编辑 `openCodeApiKey` / `commandCodeApiKey` 并写回配置文件（保存后立即刷新对应面板），并展示「关于」信息（版本、构建日期、commit、Go 版本、平台、仓库地址）。设置弹窗宽最多 72 格，避免在宽终端中铺得过满。点击行进入编辑，点击 `[保存]` 写回、`[取消]` 还原；点击弹窗外侧、`[关闭]` 或按 `Esc` 关闭弹窗。保存状态与失败原因显示在弹窗内，不崩溃、不退出。按钮行按操作组左、取消/关闭组右分布，按钮上方固定一条内宽分隔线。**独立设置视图、`[ 返回 ]` 按钮、Enter 保存快捷键作废；Esc 只负责关闭整个弹窗，不保存。**
@@ -53,7 +65,7 @@
   - **Caddy 状态卡**：固定三段式——首行是 `域名 │ 上游` 列头；中间列出配置里的域名与反向代理目的端口（从管理 API 的 host/subjects 与 upstream 提取）；最后一行固定显示域名/路由/上游/请求四个计数。列头与正文里的 `·`/`●` 状态点使用相同列起点，列名必须压在实际域名/端口正上方。点击卡片打开弹窗；**只显示域名、端口与计数，不显示完整配置或敏感字段**。域名/上游及各明细行超出视口时，鼠标位于卡片内可用滚轮上下滚动；可滚正文与 Docker 使用同一套“有隐藏才渐隐、压暗但保色相”的规则。旧的 `文件` 末行已移除，配置文件路径只在 Caddy 弹窗内提供。
   - **AI 用量**：两个提供商并排；每个窗口固定一行（标签＋进度条＋百分比/倒计时），整个面板固定 5 行（3 行内容＋线框）；倒计时列必须右对齐，不能因时间字符串长度不同而左边界对齐、右边界参差。错误等待态在面板中央依次显示短文案、`Ns 后重试` 倒计时与「点击面板重试」；点击或自动重试开始后整组改为居中的「正在重试…」。
   - **整面板状态提示**：只有加载、暂无数据、不可达或重试等状态时，提示作为一个短消息组在面板内容区水平、垂直居中；统一优先使用「正在加载…」「正在采样…」「暂无数据」「暂无容器」「暂无域名」「无法连接 …」等短句。CPU 「＋N 核未显示」这类单行提示也水平居中；字段内部正常的 `[--]` 占位仍跟随所在明细对齐，不改成整块提示。
-  - 主图历史保留 2 分钟（120 点）；主图与每核小图都按画布点列数用 `chart.SampleWindow` 的偶数点列步长（每个采样占整数个字符格）取最近 N 个采样，每秒推进时旧点按整字符左移，braille 字形与纵向点阵不重新拼合。曲线历史不足时用 0 基线铺满画布。系统监控数据源见「约束 · 数据获取（系统监控）」、服务数据源见 A10 与 `docs/work/FINDINGS.md §8`；**单项读不到时该项显示 `[--]` 或不可达短文案、其余照常**，采集、接口或渲染失败不得让 TUI 崩溃或退出。
+  - 主图历史保留 2 分钟（120 点）；主图与每核小图都按画布点列数用 `chart.SampleWindow` 的偶数点列步长（每个采样占整数个字符格）取最近 N 个采样，每秒推进时旧点按整字符左移，braille 字形与纵向点阵不重新拼合。曲线历史不足时用 0 基线铺满画布。系统监控数据源见「约束 · 数据获取（系统监控）」、服务数据源见 A10 与 `docs/work/findings.md §8`；**单项读不到时该项显示 `[--]` 或不可达短文案、其余照常**，采集、接口或渲染失败不得让 TUI 崩溃或退出。
   - **历史不可回写**：一个采样点进入历史后，其显示高度不得被后续刷新重新缩放或改写。CPU 固定使用 0–100%；网络/磁盘的自动量程只决定新采样点的归一化高度，已有 120 点子序列保持不动。曲线横向左移是时间推进，不能伴随旧点纵向重新计算。
   - **整字符点列步长（2026-12-05 用户要求）**：宽图不能用「120 点按任意像素宽度插值」；`chart.SampleWindow` 按画布点列数和最多 120 点选偶数步长（2/4/… 个点列/采样，即 1/2/… 个字符格），可视窗口保留最近 N 个采样并补 0 基线。每秒推进时旧点必须按整字符左移，braille 字形、点的位置与数量逐位不变；不得出现奇数点列步长导致的半格重拼，也不得因非整数步长重新量化。画布比 120 点窗口更宽时自动缩短可视秒数以满足整字符步长，不能留下大块永久空白。
 - **A9（布局自适应，2026-10-11 追加；2026-10-12 布局树；2026-10-20 btop 式重排；2026-11-17 共享边框拖动；2026-12-05 窄屏完整高度）**：页面是一棵**布局树**（行＝横向并排、列＝纵向堆叠、叶子＝面板）。
@@ -65,7 +77,7 @@
   - 行内宽度默认均分（余数从左到右依次 +1，右侧不留空洞）；宽屏左右服务区默认 3:2，但内存两列明细不足时优先向 AI/Docker/Caddy 所在右栏借宽，内存与磁盘保持等宽。列内高度先满足每块面板的下限，再按权重（最大余数法）分配，某块超过 WantH 就还给别块。任意面板被关闭时对应叶子不进树：宽屏下网络始终吃满左侧下排；AI 全关时 AI 行消失、Docker/Caddy 分掉右栏，只关一个时另一个占满 AI 行；服务卡关闭时右侧剩余卡分掉高度；窄屏下空位由相邻面板吃掉，**不留空白**。所有开关都关闭时显示居中的「所有面板已隐藏」提示。
   - 宽屏面板高度不足 `MinH` 时逐级丢弃元素（曲线高度 → 每核行数 → 数值明细 → 挂载点行，`/` 永远保留）并退为「标题 ＋ 1 行数值」（用量面板退为单行摘要，取百分比最高的那一窗）；Docker/Caddy 在网格模式至少保留完整线框与汇总行。宽屏整屏连 `FloorH` 都放不下时进入紧凑模式；窄屏则优先按完整 `MinH` 展开并滚动，不压缩成紧凑模式。任何宽高下都不折行、不留大块空白（用两行分类、明细或分隔线填满）。
 - **A10（Docker／Caddy 服务，2026-10-20 追加，属范围扩张，用户已确认）**：
-  - **Docker 状态与数据**：当 Docker socket 可用时，系统应当轮询容器列表与每容器统计，在状态卡标题显示运行数／总数，首行显示列头、中间列出容器（名称、CPU%、内存、最右状态）、末行显示总 CPU／内存；不可达时显示短错误，其余面板照常。统计口径按 `docs/work/FINDINGS.md §8.1`：CPU% 用相邻两次 `one-shot` 样本差值（100% ＝ 1 核），内存按 cgroup v2 扣除 `inactive_file`，另含网络与块 I/O。
+  - **Docker 状态与数据**：当 Docker socket 可用时，系统应当轮询容器列表与每容器统计，在状态卡标题显示运行数／总数，首行显示列头、中间列出容器（名称、CPU%、内存、最右状态）、末行显示总 CPU／内存；不可达时显示短错误，其余面板照常。统计口径按 `docs/work/findings.md §8.1`：CPU% 用相邻两次 `one-shot` 样本差值（100% ＝ 1 核），内存按 cgroup v2 扣除 `inactive_file`，另含网络与块 I/O。
   - **Docker 管理弹窗**：当用户点击 Docker 状态卡时，系统应当打开居中弹窗，列出容器（名称、右侧 `UP`/`EXIT` 状态、CPU、内存）、选中容器的完整统计（网络／块 I/O 等），并提供 `[启动]`/`[停止]`、`[重启]`、`[日志]`、`[刷新]`、`[关闭]` 按钮；按钮按常见语义分组：操作组靠左，刷新/关闭组靠右，组内保持紧凑间隔，按钮上方固定分隔线，所有操作点击即执行，**没有二级菜单与二次确认**。操作通过 Docker Engine API（Unix socket）执行，完成后刷新数据；错误在弹窗内显示，不崩溃。**容器列表支持按名称大小写不敏感过滤，以及按名称／CPU／内存／状态排序；当前排序列可点击切换升序/降序。过滤、排序与滚动位置只驻留内存，不写配置；列表显示当前可见范围与过滤后总数（如 `3–9/12`）。**
   - Docker 弹窗的总量摘要、选中容器的 CPU／内存／网络／块 I/O／PIDs 等字段统一按「标签贴左、数值贴右」渲染，值右边界纵向对齐；容器列表的 CPU／内存／状态列（含列头）也按同一右边界对齐；Caddy 弹窗的「上次重载」等状态字段沿用同一规则。
   - **Docker 日志查询**：Docker 弹窗应当允许查看选中容器的最近日志（默认尾部 200 行、内存中保留、不写盘），支持滚轮滚动、`[刷新]`、`[过滤]`（输入大小写不敏感子串后点 `[应用]`/`[取消]`）、`[返回]` 回到列表，并显示当前可见行范围与过滤后总行数（如 `150–166/200`）；TTY 与非 TTY 容器的多路复用日志都要正确解析。**不做日志跟随、exec、删除容器、镜像/Compose 管理。**
@@ -79,12 +91,12 @@
 - 单一可执行文件；交叉编译 `linux/amd64` ＋ `linux/arm64`。
 - 不常驻、不自启、不进 systemd；SSH 终端使用。
 - 数据获取：`GET https://opencode.ai/zen/go/v1/usage`，请求头 `Authorization: Bearer <apiKey>`。取数逻辑、401/403/网络失败文案、重试策略，实现前先只读调研旧零依赖面板源码并逐条对照移植；**展示格式不再跟随旧实现**（2026-10-11 起统一到 braille 画法，见「界面布局 · 统一画法」）。
-- 数据获取（Command Code，2026-10-05 追加，属范围扩张）：`GET https://api.commandcode.ai/alpha/whoami`、`/alpha/billing/credits`、`/alpha/billing/subscriptions`、`/alpha/usage/summary`，请求头 `Authorization: Bearer <commandCodeApiKey>`；个人账号无需 `orgId`，团队账号用 whoami 返回的 `org.id` 作为查询参数。这三列映射：5h／每周取 `windowLimits.fiveHour/weekly` 的 `used/cap`，月度取 `usage/summary.totalMonthlyCredits ÷ (totalMonthlyCredits ＋ credits.monthlyCredits)`。这些是**未公开的 alpha 端点**，字段缺失时按「无数据」显示 `[--]` 而不是猜测；解析逻辑已按真实响应核对（见 `docs/work/FINDINGS.md`）。
+- 数据获取（Command Code，2026-10-05 追加，属范围扩张）：`GET https://api.commandcode.ai/alpha/whoami`、`/alpha/billing/credits`、`/alpha/billing/subscriptions`、`/alpha/usage/summary`，请求头 `Authorization: Bearer <commandCodeApiKey>`；个人账号无需 `orgId`，团队账号用 whoami 返回的 `org.id` 作为查询参数。这三列映射：5h／每周取 `windowLimits.fiveHour/weekly` 的 `used/cap`，月度取 `usage/summary.totalMonthlyCredits ÷ (totalMonthlyCredits ＋ credits.monthlyCredits)`。这些是**未公开的 alpha 端点**，字段缺失时按「无数据」显示 `[--]` 而不是猜测；解析逻辑已按真实响应核对（见 `docs/work/findings.md`）。
 - 轮询间隔：用量接口以旧实现为准（调研确认）；若旧实现未给出，则默认 60 秒且配置可改。**系统状态采样固定 1 秒、历史 120 点（2 分钟）；Docker 列表与统计 2 秒；Caddy 状态 5 秒；日志按需读取；这些间隔都不进配置**（2026-10-11 / 2026-10-20）。
 - **轮询节流（2026-12-04 用户确认）**：隐藏的 AI、Docker、Caddy 面板暂停自动请求；AI 面板重新显示时立即重读配置并取数。打开 Docker/Caddy 管理弹窗时立即刷新一次，并在弹窗打开期间即使主卡隐藏也继续按原间隔轮询；关闭弹窗后若主卡仍隐藏则暂停。Docker 统计并发上限为 8，避免容器多时同时打开过多 Engine API 连接。节流规则不写配置。
-- 数据获取（系统监控，2026-10-11 追加，属范围扩张）：只读 `/proc` 与 `/sys`，**零新依赖**（CI 是 `CGO_ENABLED=0` 双架构构建，不引入 gopsutil 之类）。CPU `/proc/stat`（两次采样求差，核数以 `cpuN` 行数为准）；负载 `/proc/loadavg`；运行时长 `/proc/uptime`；内存与 Swap `/proc/meminfo`（**used = MemTotal − MemAvailable**，缓存 = Buffers + Cached + SReclaimable）；网络 `/proc/net/dev`（主网卡取 `/proc/net/route` 里 Destination 全 0 且 Metric 最小的接口，过滤 `lo`/`veth*`/`docker*`/`br-*`/`virbr*` 与 `operstate=down`）；磁盘 I/O `/proc/diskstats`（扇区数 ×512，只留整盘设备、分区并入父设备）；磁盘空间 `/proc/self/mounts` ＋ `syscall.Statfs`（只留真实文件系统，**按 `st_dev` 去重**）；温度 `/sys/class/thermal/thermal_zone*/{type,temp}`（毫摄氏度，优先 type 含 `soc`/`cpu` 的 zone）。逐字段映射与本机实测样例见 `docs/work/FINDINGS.md §7`。
-- 数据获取（Docker，2026-10-20 追加，属范围扩张；2026-10-22 补充只读 inspect）：通过 `/var/run/docker.sock` 的 Docker Engine API，**零新依赖**（`net/http` Unix socket，不引 Docker SDK）。先读 `/version` 协商 API 版本；`GET /containers/json?all=1` 取列表；对运行中容器用 `GET /containers/{id}/stats?stream=false&one-shot=true` 取样本，CPU% 用同一容器相邻两次样本的 `cpu_stats` / `system_cpu_usage` 差值计算（one-shot 不含 `precpu_stats`），内存按 cgroup v2 扣除 `inactive_file`，网络取 `networks[*].rx_bytes/tx_bytes`、块 I/O 取 `blkio_stats`；启动/停止/重启用 `POST /containers/{id}/start|stop|restart`；日志用 `GET /containers/{id}/logs?stdout=1&stderr=1&tail=200`，非 TTY 容器按 8 字节多路复用头拆帧、TTY 容器按原始流处理；日志解析前允许用只读 `GET /containers/{id}/json`，**仅读取 `Config.Tty`**，不得展示或保存 inspect 的其他字段。只使用上述端点，不做 exec、删除、镜像/Compose 操作。字段与实测样例见 `docs/work/FINDINGS.md §8.1`。
-- 数据获取（Caddy，2026-10-20 追加，属范围扩张）：管理 API 默认 `http://127.0.0.1:2019`，`GET /config/` 统计路由数并提取 `match.host` / `hosts` / `tls.subjects` 作为域名列表、`GET /reverse_proxy/upstreams` 取上游健康；服务状态以管理 API 可达性为准，可在弹窗打开/刷新时用只读 `systemctl show caddy` 补充 systemd 只读状态。热重载只在用户显式操作时执行 `caddy reload --config /etc/caddy/Caddyfile --force`（与 systemd unit 的 `ExecReload` 相同；需要 Caddyfile 可读、管理 API 可达，**不需要 root**）；失败保留旧配置。**不做启停/重启、不编辑配置；只展示域名、目的端口、计数与健康状态，不展示完整配置或敏感字段**；示例与文档只用假域名/假上游。调研见 `docs/work/FINDINGS.md §8.2`。
+- 数据获取（系统监控，2026-10-11 追加，属范围扩张）：只读 `/proc` 与 `/sys`，**零新依赖**（CI 是 `CGO_ENABLED=0` 双架构构建，不引入 gopsutil 之类）。CPU `/proc/stat`（两次采样求差，核数以 `cpuN` 行数为准）；负载 `/proc/loadavg`；运行时长 `/proc/uptime`；内存与 Swap `/proc/meminfo`（**used = MemTotal − MemAvailable**，缓存 = Buffers + Cached + SReclaimable）；网络 `/proc/net/dev`（主网卡取 `/proc/net/route` 里 Destination 全 0 且 Metric 最小的接口，过滤 `lo`/`veth*`/`docker*`/`br-*`/`virbr*` 与 `operstate=down`）；磁盘 I/O `/proc/diskstats`（扇区数 ×512，只留整盘设备、分区并入父设备）；磁盘空间 `/proc/self/mounts` ＋ `syscall.Statfs`（只留真实文件系统，**按 `st_dev` 去重**）；温度 `/sys/class/thermal/thermal_zone*/{type,temp}`（毫摄氏度，优先 type 含 `soc`/`cpu` 的 zone）。逐字段映射与本机实测样例见 `docs/work/findings.md §7`。
+- 数据获取（Docker，2026-10-20 追加，属范围扩张；2026-10-22 补充只读 inspect）：通过 `/var/run/docker.sock` 的 Docker Engine API，**零新依赖**（`net/http` Unix socket，不引 Docker SDK）。先读 `/version` 协商 API 版本；`GET /containers/json?all=1` 取列表；对运行中容器用 `GET /containers/{id}/stats?stream=false&one-shot=true` 取样本，CPU% 用同一容器相邻两次样本的 `cpu_stats` / `system_cpu_usage` 差值计算（one-shot 不含 `precpu_stats`），内存按 cgroup v2 扣除 `inactive_file`，网络取 `networks[*].rx_bytes/tx_bytes`、块 I/O 取 `blkio_stats`；启动/停止/重启用 `POST /containers/{id}/start|stop|restart`；日志用 `GET /containers/{id}/logs?stdout=1&stderr=1&tail=200`，非 TTY 容器按 8 字节多路复用头拆帧、TTY 容器按原始流处理；日志解析前允许用只读 `GET /containers/{id}/json`，**仅读取 `Config.Tty`**，不得展示或保存 inspect 的其他字段。只使用上述端点，不做 exec、删除、镜像/Compose 操作。字段与实测样例见 `docs/work/findings.md §8.1`。
+- 数据获取（Caddy，2026-10-20 追加，属范围扩张）：管理 API 默认 `http://127.0.0.1:2019`，`GET /config/` 统计路由数并提取 `match.host` / `hosts` / `tls.subjects` 作为域名列表、`GET /reverse_proxy/upstreams` 取上游健康；服务状态以管理 API 可达性为准，可在弹窗打开/刷新时用只读 `systemctl show caddy` 补充 systemd 只读状态。热重载只在用户显式操作时执行 `caddy reload --config /etc/caddy/Caddyfile --force`（与 systemd unit 的 `ExecReload` 相同；需要 Caddyfile 可读、管理 API 可达，**不需要 root**）；失败保留旧配置。**不做启停/重启、不编辑配置；只展示域名、目的端口、计数与健康状态，不展示完整配置或敏感字段**；示例与文档只用假域名/假上游。调研见 `docs/work/findings.md §8.2`。
 - **主页面监控只读**；唯三写操作是：设置弹窗保存配置、Docker 弹窗启停/重启容器、Caddy 弹窗热重载。全部由用户显式打开对应弹窗并触发，不存在自动写操作。**不采集进程列表、不做进程管理**（用户 2026-10-11 明确「不需要选择应用操作之类的」）；Docker 容器操作、Caddy 热重载是 2026-10-20 用户确认的范围扩张。单项数据不可得时按「无数据」显示 `[--]` 或短错误，不当成猜测。
 - 弹窗渲染（2026-10-20；2026-10-20 点外关闭；2026-12-04 主题化）：用 lipgloss v2 的 Canvas/Layer 做整屏遮罩——底层页面逐格保留内容、前景统一压成灰色并去掉按钮底色，弹窗保持原色居中；深色终端用约 240 的灰，浅色终端用约 250 的浅灰。终端没有真正的半透明，这是视觉近似。弹窗最大约占终端 80%，超出时内部滚动/裁剪，**任何宽度不折行**；背景不可输入，但采样、可见面板用量轮询、Docker/Caddy 需求轮询继续。**点击弹窗外侧直接关闭弹窗**（用户 2026-10-20 明确要求）；键盘除 `q` 外不参与弹窗交互。
 - 安全边界：Docker socket 等价 root 权限，程序只调用 A10 列出的只读端点与 start/stop/restart；Caddy 重载命令参数固定、无用户输入拼接；Caddyfile 只读视图按用户显式操作打开，文件内容只驻留内存、单次最多读取 2 MiB，禁止编辑/写回；Docker 日志只在内存中保留最近 200 行、不落盘；设置弹窗中的 API Key 仍按掩码规则显示，示例一律用明显假值。
@@ -163,7 +175,7 @@
 3. **宣称「完成 / 修好 / 通过」之前必须跑验证并展示真实输出**，禁用「应该可以」「看起来对」。
 4. **一次一个指令只改一件事**；改坏了回滚到上个可用版本，不在坏版本上连续修补。
 5. **同一问题修 3 次没好，停下来质疑设计**，不要修第 4 次。
-6. 复杂流程维护 `docs/work/PLAN.md`（计划）/ `docs/work/FINDINGS.md`（调研结论）/ `docs/work/PROGRESS.md`（进度与验证记录）。
+6. 现行事实与限制维护在 `docs/work/findings.md` 和 `docs/work/known-issues.md`；已完成的计划与逐里程碑验证记录归档到 `docs/archive/`。
 7. 面试/章程类决策以用户逐节确认为准，不脑补需求。
 8. **改完自动装到本机**（用户 2026-09-28 要求；2026-11-19 改为固定开发版本）：每次改动完成并通过验证后，自动 `bash scripts/mkdeb.sh $(dpkg --print-architecture)`（默认读取仓库根 `VERSION`，开发期不升号）＋ `sudo dpkg -i ./dist/with-linux_<版本>_<arch>.deb`（若已装临时开发包版本更高，加 `--force-downgrade`），装完对**已安装的 `/usr/bin/wl`** 再跑一遍验证并展示输出；除非用户说这次不装。
 9. **提交前扫敏感信息**：真实 `apiKey` 片段、家目录/用户名/主机名不得进仓库；测试与文档示例一律用明显假值（如 `oc_sk_fake_key_for_tests_0123`）。
