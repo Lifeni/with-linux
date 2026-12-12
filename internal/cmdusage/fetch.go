@@ -1,6 +1,6 @@
 // Package cmdusage 是「Command Code 用量查询」工具。
 // 取数走 Command Code 的 alpha 端点（见 AGENTS.md 约束 · 数据获取（Command Code））；
-// 解析按真实响应核对（docs/work/FINDINGS.md），字段缺失时该列按「无数据」显示 [--]，不猜测。
+// 解析按真实响应核对（docs/work/findings.md），字段缺失时该列按「无数据」显示 [--]，不猜测。
 package cmdusage
 
 import (
@@ -12,12 +12,15 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Lifeni/with-linux/internal/provider"
 )
 
-// 端点与轮询参数（与 internal/usage 同一套策略，见 docs/work/FINDINGS.md §1.3）。
+// 端点与轮询参数（与 internal/usage 同一套策略，见 docs/work/findings.md §1.3）。
 const (
 	APIBase         = "https://api.commandcode.ai"
 	RequestTimeout  = 10 * time.Second
+	AttemptTimeout  = 20 * time.Second // 一轮 whoami ＋ 三个并行计费请求的总预算
 	RefreshInterval = 60 * time.Second // 成功后 60s 再取
 	RetryInterval   = 10 * time.Second // 一轮失败后 10s 再取
 	FetchAttempts   = 3                // 一轮取数最多 3 次尝试
@@ -26,19 +29,15 @@ const (
 
 // 错误码（与 OpenCode 页文案一致）。
 const (
-	ErrNoKey       = "NO_KEY"
-	ErrKeyInvalid  = "KEY_INVALID"
-	ErrNoSub       = "NO_SUB"
-	ErrBadResponse = "BAD_RESPONSE"
-	ErrNetwork     = "NETWORK"
+	ErrNoKey       = provider.ErrNoKey
+	ErrKeyInvalid  = provider.ErrKeyInvalid
+	ErrNoSub       = provider.ErrNoSub
+	ErrBadResponse = provider.ErrBadResponse
+	ErrNetwork     = provider.ErrNetwork
 )
 
 // Window 是单个时间窗的用量。ResetsAt 为 RFC3339 字符串，空串表示没有重置时间。
-type Window struct {
-	Percent  float64
-	ResetsAt string
-	Status   string
-}
+type Window = provider.Window
 
 // Data 是三个窗口的用量。为 nil 的窗按「无数据」显示 [--] / --。
 type Data struct {
@@ -240,6 +239,8 @@ func fetchOnceContext(ctx context.Context, client *http.Client, base, apiKey str
 	if apiKey == "" {
 		return Result{Err: ErrNoKey}
 	}
+	ctx, cancel := context.WithTimeout(ctx, AttemptTimeout)
+	defer cancel()
 
 	who := doGet(ctx, client, base+pathWhoami, apiKey)
 	if who.err != nil {
@@ -257,9 +258,27 @@ func fetchOnceContext(ctx context.Context, client *http.Client, base, apiKey str
 		query = "?orgId=" + url.QueryEscape(orgID)
 	}
 
-	cr := doGet(ctx, client, base+pathCredits+query, apiKey)
-	sr := doGet(ctx, client, base+pathSubscriptions+query, apiKey)
-	mr := doGet(ctx, client, base+pathSummary+query, apiKey)
+	paths := [...]string{
+		pathCredits + query,
+		pathSubscriptions + query,
+		pathSummary + query,
+	}
+	type indexedResult struct {
+		idx int
+		res getResult
+	}
+	results := make(chan indexedResult, len(paths))
+	for i, path := range paths {
+		go func() {
+			results <- indexedResult{idx: i, res: doGet(ctx, client, base+path, apiKey)}
+		}()
+	}
+	var sub [3]getResult
+	for range paths {
+		r := <-results
+		sub[r.idx] = r.res
+	}
+	cr, sr, mr := sub[0], sub[1], sub[2]
 
 	// 认证/权限错误是硬错误（不重试），任一子请求遇到就整体失败。
 	for _, r := range []getResult{cr, sr, mr} {

@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/Lifeni/with-linux/internal/provider"
 )
 
-// 与旧实现 usage-tui.js 一致的常量（docs/work/FINDINGS.md §1.1–1.3）。
+// 与旧实现 usage-tui.js 一致的常量（docs/work/findings.md §1.1–1.3）。
 const (
 	UsageURL        = "https://opencode.ai/zen/go/v1/usage"
 	RequestTimeout  = 10 * time.Second
@@ -18,21 +20,17 @@ const (
 	FetchRetryDelay = 2 * time.Second  // 尝试间隔 2s
 )
 
-// 错误码（docs/work/FINDINGS.md §1.2）。HTTP 非 2xx 的其余状态码为 "HTTP_<status>"。
+// 错误码（docs/work/findings.md §1.2）。HTTP 非 2xx 的其余状态码为 "HTTP_<status>"。
 const (
-	ErrNoKey       = "NO_KEY"
-	ErrKeyInvalid  = "KEY_INVALID"
-	ErrNoSub       = "NO_SUB"
-	ErrBadResponse = "BAD_RESPONSE"
-	ErrNetwork     = "NETWORK"
+	ErrNoKey       = provider.ErrNoKey
+	ErrKeyInvalid  = provider.ErrKeyInvalid
+	ErrNoSub       = provider.ErrNoSub
+	ErrBadResponse = provider.ErrBadResponse
+	ErrNetwork     = provider.ErrNetwork
 )
 
 // Window 是单个时间窗的用量。
-type Window struct {
-	Percent  float64
-	ResetsAt string // ISO 时间
-	Status   string
-}
+type Window = provider.Window
 
 // Data 是三个窗口的用量。为 nil 的窗按"无数据"显示 [--] / --。
 type Data struct {

@@ -1,6 +1,7 @@
 package cmdusage
 
 import (
+	"context"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -81,6 +82,47 @@ func TestFetchOnceOK(t *testing.T) {
 	}
 	if _, err := time.Parse(time.RFC3339, d.FiveHour.ResetsAt); err != nil {
 		t.Fatalf("5h resetsAt 非 RFC3339: %q", d.FiveHour.ResetsAt)
+	}
+}
+
+func TestBillingRequestsRunConcurrently(t *testing.T) {
+	var active, maxActive, startedN atomic.Int32
+	started := make(chan struct{})
+	handler := func(body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			n := active.Add(1)
+			for {
+				max := maxActive.Load()
+				if n <= max || maxActive.CompareAndSwap(max, n) {
+					break
+				}
+			}
+			if startedN.Add(1) == 3 {
+				close(started)
+			}
+			defer active.Add(-1)
+			select {
+			case <-started:
+			case <-time.After(time.Second):
+			}
+			_, _ = w.Write([]byte(body))
+		}
+	}
+	srv := newServer(t, map[string]http.HandlerFunc{
+		pathCredits:       handler(creditsBody),
+		pathSubscriptions: handler(subsBody),
+		pathSummary:       handler(sumBody),
+	})
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	res := fetchOnceContext(ctx, newClient(), srv.URL, "user_test_key")
+	if res.Err != "" {
+		t.Fatalf("Err = %q", res.Err)
+	}
+	if got := maxActive.Load(); got < 3 {
+		t.Fatalf("最大并发 = %d，want 3", got)
 	}
 }
 
