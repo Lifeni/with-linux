@@ -61,6 +61,22 @@ func separatorAboveButton(lines []string, label string) bool {
 	return false
 }
 
+func TestRenderBaseBuildsContentOnce(t *testing.T) {
+	calls := 0
+	m := Model{
+		width:  80,
+		height: 24,
+		contentOverride: func() []string {
+			calls++
+			return []string{"only-line"}
+		},
+	}
+	_ = m.renderBase()
+	if calls != 1 {
+		t.Fatalf("contentOverride 调用 %d 次, want 1", calls)
+	}
+}
+
 func newTestModel() Model {
 	m := New(meta.Info{Version: "test", Date: "2026-10-20"})
 	m.width, m.height = 80, 24
