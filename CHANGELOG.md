@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+### Added
+
+- 新增 `SECURITY.md`：说明配置与 Key、系统/Docker/Caddy 权限、联网域名、支持版本和私密漏洞报告流程。
+- 系统磁盘统计补充 `hd*`、`xvd*`、`md*`、`nbd*` 设备，磁盘空间识别补充 `zfs`、`bcachefs`、`ntfs3`、`fuseblk`、`udf`、`iso9660`，IDE/SATA、Xen 虚拟盘、软件 RAID、网络块设备和更多真实文件系统不再漏检。
+
+### Changed
+
+- Command Code 的 credits、subscriptions、summary 三个计费请求改为并行，单轮 whoami 与计费查询共享 20 秒总预算；弱网下不再依次等待三个请求超时。
+- 主界面每帧只生成一次面板内容，减少大终端和频繁刷新时的重复布局与渲染开销。
+- 两个 AI 用量提供商的错误文案、倒计时和快照状态收敛到共享 `internal/provider`，现有页面行为保持不变。
+
+### Fixed
+
+- Caddy 域名列表按稳定顺序显示，刷新时不再因 JSON 对象遍历顺序变化而跳动。
+- Docker 日志改为有界尾读环形缓冲：最多消费 64 MiB、保留末尾 4 MiB，只从完整帧头或完整行开始解码，最终最多保留 256 KiB 行内容；正常按完整行裁剪，单个超长行只保留末尾，半帧、半行和尾部截断不再产生乱码或异常内存占用。
+
 ## [0.6.0] - 2026-12-05
 
 ### Changed
