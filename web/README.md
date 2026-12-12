@@ -28,10 +28,10 @@ python3 -m http.server 8080 --directory web
 
 ## 背景点阵
 
-`dots.svg` 由 `scripts/gen-web-dots` 生成，用的是**和 TUI 同一个确定性哈希**
-（`internal/usage/view.go` 的 `hash01`）：自下而上每行点亮数递减，点亮哪几格由哈希
-决定 —— 所以是一行一行地随机变少，而不是整块整块地淡出。改动参数（行数、格子边长、
-点半径、浓淡）就在那个 Go 文件顶部的常量里，然后重新生成：
+`dots.svg` 由 `scripts/gen-web-dots` 生成，用的是**和旧 TUI 点阵一致的确定性哈希**；
+当前这份 `hash01` 由生成器自带并维护（`scripts/gen-web-dots/main.go`）：自下而上每行
+点亮数递减，点亮哪几格由哈希决定 —— 所以是一行一行地随机变少，而不是整块整块地淡出。
+改动参数（行数、格子边长、点半径、浓淡）就在那个 Go 文件顶部的常量里，然后重新生成：
 
 ```bash
 go run ./scripts/gen-web-dots                      # 只更新 web/dots.svg

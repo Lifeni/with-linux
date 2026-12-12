@@ -1,6 +1,6 @@
 // Command gen-web-dots 生成官网背景点阵资源。
 //
-// 点阵与 TUI 同源：同一个确定性哈希（见 internal/usage/view.go 的 hash01）决定
+// 点阵与早期 TUI 同源：同一个确定性哈希（hash01，源自旧用量面板的点阵实现）决定
 // 每一行点亮哪几格，自下而上每行点亮数递减 —— 于是点阵是一行一行地随机变少的。
 //
 // 产物 web/dots.svg 只含白色点与各自的透明度，网页里当 mask 用，颜色交给 CSS，
@@ -40,7 +40,7 @@ const (
 	litMax   = 0.52
 )
 
-// hash01 与 internal/usage/view.go 的 hash01 完全一致（同样的 32 位整数运算）：
+// hash01 沿用旧 TUI 点阵的哈希与 32 位整数运算：
 // 同一 (列, 行, 横格) 永远同值，所以点阵是确定的、静止的。
 func hash01(i, r, x int) float64 {
 	h := uint32(i+1)*0x9e3779b1 ^ uint32(r+1)*0x85ebca6b ^ uint32(x+1)*0xc2b2ae35

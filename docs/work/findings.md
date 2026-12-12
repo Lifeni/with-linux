@@ -1,6 +1,8 @@
-# FINDINGS.md — M0 只读调研结论
+# findings.md — with-linux 调研结论
 
 > 记录调研事实与出处。未经验证的写「待查」，不写猜测。
+>
+> 历史正文中的 `PLAN.md` / `FINDINGS.md` / `PROGRESS.md` 分别指本目录的 `plan.md` / `findings.md` / `progress.md`。
 
 ## 1. 旧零依赖用量面板（已拿到源码：`usage-tui.js`，用户 2026-09-25 拷入项目根目录）
 

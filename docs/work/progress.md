@@ -1,6 +1,8 @@
-# PROGRESS.md — with-linux 进度与验证记录
+# progress.md — with-linux 进度与验证记录
 
-> 计划见 `PLAN.md`，调研结论见 `FINDINGS.md`。宣称「完成」前必须有本文件里的真实验证输出。
+> 计划见 [`plan.md`](plan.md)，调研结论见 [`findings.md`](findings.md)。宣称「完成」前必须有本文件里的真实验证输出。
+>
+> 历史正文中的 `PLAN.md` / `FINDINGS.md` / `PROGRESS.md` 分别指本目录的 `plan.md` / `findings.md` / `progress.md`。
 
 ## 2026-09-25 · M0 只读调研（完成）
 
@@ -1578,3 +1580,26 @@ ok  	with-linux/internal/app	0.093s
 - 用发布产物覆盖安装：`dpkg-query` → `0.6.0 arm64 install ok installed`，`wl --version` → `wl 0.6.0`，`dpkg -V with-linux` 无差异；`/usr/bin/wl` SHA-256 为 `4a7b7b3ad2d3d839318384cd2be8676d74410cf7168391b0aaacc808d18ef894`。
 - 80×24 已安装版本 tmux 启动冒烟通过，`q` 正常退出；临时 `XDG_CONFIG_HOME` 未触碰真实配置。
 - 备注：当前代理访问 GitHub TLS 会中断，发布推送改用 `http.curloptResolve=github.com:443:140.82.112.3` 直连 IP；Release API 与资产下载分别使用可达的 GitHub/IP CDN 地址完成。
+
+## 2026-12-12 · M50：代码审查可靠性与文档结构整改
+
+### 实现
+
+- Caddy 域名收集先对 JSON 对象键排序再遍历，数组保持原顺序；多个 server/route 分支刷新时不再因 Go map 随机迭代改变域名列表。
+- Command Code 的 whoami 后三个计费请求改为并行，单轮共享 20 秒预算；任一认证/权限错误仍按硬错误整体失败，成功与重试语义不变。
+- Docker 日志改为有界尾读：最多消费 64 MiB、保留末尾 4 MiB；非 TTY 尾读若从流中间开始，先寻找第一个完整多路复用帧，找不到则不输出半帧；TTY 尾读丢掉首个不完整行。最终优先按完整行裁剪到 256 KiB，单个超长行保留末尾。
+- 系统磁盘统计补充 `hd*`、`xvd*`、`md*`、`nbd*`；挂载文件系统补充 `zfs`、`bcachefs`、`ntfs3`、`fuseblk`、`udf`、`iso9660`。
+- 应用每帧只调用一次 `contentLines`；Docker/Caddy 弹窗拆到 `modal_docker.go` / `modal_caddy.go`，监控服务视图拆到 `view_services.go`；新增 `internal/provider`，两个用量提供商共用文案、倒计时与快照状态。
+- 完整产品章程移入 `docs/product/charter.md`；根 `AGENTS.md` 压缩为项目卡、关键不变量、工作流、常用命令和文档地图；新增 `docs/development/workflow.md`、`SECURITY.md`；工作记录改为 `docs/work/plan.md` / `findings.md` / `progress.md`，并同步索引、相对链接与代码注释。
+
+### 验证
+
+- `gofmt -l .` 无输出；`go mod tidy -diff` 无差异；`go vet ./...` 与 `git diff --check` 通过。
+- `go test -count=1 ./...` 与 `go test -shuffle=on -count=1 ./...` 全部包通过，包括新增 `internal/provider` 测试。
+- 5 秒 fuzz：`FuzzDecodeLogs` 执行 28,595 次、`FuzzReadLogTail` 执行 42,273 次，均无失败。
+- `CGO_ENABLED=0` 的 `linux/amd64` 与 `linux/arm64` 构建通过，`file` 均报告 `statically linked`。
+- 构建并覆盖安装 `dist/with-linux_0.6.0_arm64.deb`：`dpkg-query` → `0.6.0 arm64 install ok installed`，`wl --version` → `wl 0.6.0`；deb SHA-256 为 `bde2fa588bbf03c02e701aa9b720c2a6cea85b80a0c05df4ba0df9fa9dd84af7`，`/usr/bin/wl` 与 `dist/pkg/wl-linux-arm64` 同为 `5c75139b8220460c85483bffaf395c229e5ec37c777113681e65d95a9b9b41fe`。
+- 120×40 真实 TTY（临时 `XDG_CONFIG_HOME`）：主页、帮助、设置、Docker 列表与只读日志、Caddy 状态与 Caddyfile 只读视图均可打开，`Esc` 可关闭弹窗；最终 `wl-preview` tmux 会话保持运行在主页。
+- 文档检查：11 个 Markdown 文件、44 条相对链接全部可达；`docs/` 除约定的 `README.md` 外均为小写短横线；`AGENTS.md` 为 7,565 字节，低于 24 KB 目标。
+- `go test -race` 未在本机运行：RK3588 的 39 位用户地址空间不满足 race 运行时要求，继续由 GitHub Actions 的 amd64 runner 覆盖。
+- 本次未 commit、未 push、未打 tag，未修改版本号。
