@@ -34,7 +34,9 @@ type fsUsage struct {
 var realFSTypes = map[string]bool{
 	"ext2": true, "ext3": true, "ext4": true,
 	"xfs": true, "btrfs": true, "f2fs": true,
-	"vfat": true, "exfat": true, "ntfs": true,
+	"zfs": true, "bcachefs": true,
+	"vfat": true, "exfat": true, "ntfs": true, "ntfs3": true, "fuseblk": true,
+	"udf": true, "iso9660": true,
 }
 
 // readMounts 解析 /proc/self/mounts 并逐个取容量，按 st_dev 去重：

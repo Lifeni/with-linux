@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"sort"
 	"strings"
 	"time"
 )
@@ -191,7 +192,9 @@ func (c *Client) Snapshot(ctx context.Context) Snapshot {
 	return s
 }
 
-// collectDomains 从 match.host / hosts / tls.subjects 里收集域名，去重保序。
+// collectDomains 从 match.host / hosts / tls.subjects 里收集域名，去重并按稳定顺序返回：
+// JSON 对象键排序后遍历，数组保持原顺序。这样多个 server / route 分支不会因 Go map
+// 的随机迭代顺序在每次刷新时改变域名列表。
 // 只用于列表展示，不把完整配置带出 package。
 func collectDomains(v any) []string {
 	seen := make(map[string]bool)
@@ -208,7 +211,13 @@ func collectDomains(v any) []string {
 	walk = func(v any) {
 		switch x := v.(type) {
 		case map[string]any:
-			for k, child := range x {
+			keys := make([]string, 0, len(x))
+			for k := range x {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				child := x[k]
 				switch k {
 				case "host", "hosts", "subjects":
 					switch val := child.(type) {

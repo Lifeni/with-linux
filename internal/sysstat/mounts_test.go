@@ -86,6 +86,25 @@ func TestMountUsePctFollowsDfNotTotal(t *testing.T) {
 	}
 }
 
+func TestMountsRecognizeAdditionalLocalFilesystems(t *testing.T) {
+	root := newRoot(t, map[string]string{"proc/self/mounts": `/dev/sda1 / zfs rw 0 0
+/dev/sdb1 /data bcachefs rw 0 0
+/dev/sdc1 /ntfs ntfs3 rw 0 0
+/dev/sdd1 /media/usb fuseblk rw 0 0
+`})
+	c := &Collector{Root: root}
+	c.statfs = fakeStatfs(root, map[string]fsUsage{
+		"/":          {dev: 1, total: 100, used: 40, avail: 60},
+		"/data":      {dev: 2, total: 200, used: 20, avail: 180},
+		"/ntfs":      {dev: 3, total: 300, used: 30, avail: 270},
+		"/media/usb": {dev: 4, total: 400, used: 50, avail: 350},
+	})
+	got := c.readMounts()
+	if want := []string{"/", "/media/usb", "/ntfs", "/data"}; !equalStrings(mountPaths(got), want) {
+		t.Fatalf("挂载点 = %v, want %v", mountPaths(got), want)
+	}
+}
+
 func TestMountUsePctNoDivideByZero(t *testing.T) {
 	root := newRoot(t, map[string]string{"proc/self/mounts": "/dev/sda1 / ext4 ro 0 0\n"})
 	c := &Collector{Root: root}

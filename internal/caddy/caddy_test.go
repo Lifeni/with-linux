@@ -173,6 +173,19 @@ func TestCountHandles(t *testing.T) {
 	}
 }
 
+func TestCollectDomainsStableAcrossMapBranches(t *testing.T) {
+	in := map[string]any{
+		"z-server": map[string]any{"host": "z.example.com"},
+		"a-server": map[string]any{"hosts": []any{"a.example.com", "b.example.com"}},
+	}
+	want := "a.example.com,b.example.com,z.example.com"
+	for i := 0; i < 100; i++ {
+		if got := strings.Join(collectDomains(in), ","); got != want {
+			t.Fatalf("iteration %d: domains = %q, want %q", i, got, want)
+		}
+	}
+}
+
 func TestSnapshotJSONRoundtrip(t *testing.T) {
 	s := Snapshot{Reachable: true, Routes: 2, Healthy: 1, ConfigPath: "/tmp/fake"}
 	if got := fmt.Sprintf("%s/%d/%d", s.ConfigPath, s.Routes, s.Healthy); got != "/tmp/fake/2/1" {

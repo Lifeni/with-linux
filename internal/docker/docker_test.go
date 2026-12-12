@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -308,6 +309,162 @@ func TestLogsTailAndTruncate(t *testing.T) {
 	}
 	if len(got.Lines) != 1 || got.Lines[0] != "new" || !got.Truncated {
 		t.Fatalf("tail 1 = %+v", got)
+	}
+}
+
+func TestLogsLargeMultiplexKeepsWholeFrames(t *testing.T) {
+	var body []byte
+	for i := 0; i < 320; i++ {
+		line := fmt.Sprintf("line-%03d %s\n", i, strings.Repeat("x", 1024))
+		body = append(body, logFrame(1, line)...)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/version", fakeVersion)
+	mux.HandleFunc("/v1.56/containers/c1/json", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"Config":{"Tty":false}}`))
+	})
+	mux.HandleFunc("/v1.56/containers/c1/logs", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(body)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	got, err := newClientWithBase(srv.URL, srv.Client()).Logs(context.Background(), "c1", 500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Truncated {
+		t.Fatal("超过字节上限后应标记 truncated")
+	}
+	if len(got.Lines) < 200 {
+		t.Fatalf("保留行数 = %d，过少", len(got.Lines))
+	}
+	for i, line := range got.Lines {
+		if !strings.HasPrefix(line, "line-") || strings.ContainsRune(line, '\x00') {
+			t.Fatalf("第 %d 行被帧头污染: %q", i, line)
+		}
+	}
+	if !strings.HasPrefix(got.Lines[len(got.Lines)-1], "line-319 ") {
+		t.Fatalf("末行 = %q，want line-319", got.Lines[len(got.Lines)-1])
+	}
+}
+
+func TestLogsDropsIncompleteTrailingFrame(t *testing.T) {
+	body := append(logFrame(1, "complete\n"), []byte{1, 0, 0, 0, 0}...)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/version", fakeVersion)
+	mux.HandleFunc("/v1.56/containers/c1/json", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"Config":{"Tty":false}}`))
+	})
+	mux.HandleFunc("/v1.56/containers/c1/logs", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(body)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	got, err := newClientWithBase(srv.URL, srv.Client()).Logs(context.Background(), "c1", 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Lines) != 1 || got.Lines[0] != "complete" {
+		t.Fatalf("lines = %#v", got.Lines)
+	}
+	if !got.Truncated {
+		t.Fatal("截断的尾帧应标记 truncated")
+	}
+}
+
+func TestReadLogTailKeepsNewestBytes(t *testing.T) {
+	data := []byte("0123456789abcdefghij")
+	got, truncated, err := readLogTail(bytes.NewReader(data), 8, len(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "cdefghij" {
+		t.Fatalf("tail = %q, want cdefghij", got)
+	}
+	if !truncated {
+		t.Fatal("丢弃开头字节后应标记 truncated")
+	}
+}
+
+func TestReadLogTailHonorsReadLimit(t *testing.T) {
+	input := bytes.Repeat([]byte("0123456789"), 10)
+	r := bytes.NewReader(input)
+	got, truncated, err := readLogTail(r, 8, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := input[24:32]; !bytes.Equal(got, want) {
+		t.Fatalf("tail = %q, want %q", got, want)
+	}
+	if r.Len() != len(input)-32 {
+		t.Fatalf("剩余 %d 字节, want %d", r.Len(), len(input)-32)
+	}
+	if !truncated {
+		t.Fatal("达到读取上限后应标记 truncated")
+	}
+}
+
+func TestReadLogTailWrapsLargeStream(t *testing.T) {
+	data := make([]byte, 100_000)
+	for i := range data {
+		data[i] = byte('a' + i%26)
+	}
+	got, truncated, err := readLogTail(bytes.NewReader(data), 1000, len(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, data[len(data)-1000:]) {
+		t.Fatal("环形缓冲回绕后内容顺序错误")
+	}
+	if !truncated {
+		t.Fatal("丢弃开头字节后应标记 truncated")
+	}
+}
+
+func TestDecodeLogsRecoversAfterMidFrameTail(t *testing.T) {
+	body := append(logFrame(1, "old1\n"), logFrame(1, "old2\n")...)
+	body = append(body, logFrame(1, "keep1\n")...)
+	body = append(body, logFrame(1, "keep2\n")...)
+
+	tail, truncated, err := readLogTail(bytes.NewReader(body), 30, len(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !truncated {
+		t.Fatal("预期尾读标记 truncated")
+	}
+	lines, _ := decodeLogs(tail, false, truncated)
+	if strings.Join(lines, "|") != "keep1|keep2" {
+		t.Fatalf("lines = %#v, want keep1/keep2", lines)
+	}
+
+	tail, _, err = readLogTail(bytes.NewReader(body), 24, len(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, _ = decodeLogs(tail, false, true)
+	if strings.Join(lines, "|") != "keep2" {
+		t.Fatalf("帧头中间开始 tail 后 lines = %#v, want keep2", lines)
+	}
+}
+
+func TestDecodeLogsTTYDropsPartialFirstLine(t *testing.T) {
+	body := []byte("first\nsecond\nthird\n")
+	tail, truncated, err := readLogTail(bytes.NewReader(body), 10, len(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(tail) != "ond\nthird\n" {
+		t.Fatalf("tail = %q", tail)
+	}
+	lines, incomplete := decodeLogs(tail, true, truncated)
+	if strings.Join(lines, "|") != "third" {
+		t.Fatalf("lines = %#v, want third", lines)
+	}
+	if !incomplete {
+		t.Fatal("半行尾读应标记 incomplete")
 	}
 }
 

@@ -20,6 +20,30 @@ func TestDiskKeepsWholeDisksOnly(t *testing.T) {
 	}
 }
 
+func TestWholeDiskDeviceNames(t *testing.T) {
+	cases := map[string]bool{
+		"sda":       true,
+		"hda":       true,
+		"vda":       true,
+		"xvda":      true,
+		"nvme0n1":   true,
+		"mmcblk0":   true,
+		"md0":       true,
+		"nbd0":      true,
+		"nvme0n1p1": false,
+		"mmcblk0p1": false,
+		"md0p1":     false,
+		"dm-0":      false,
+		"loop0":     false,
+		"zram0":     false,
+	}
+	for name, want := range cases {
+		if got := wholeDisk.MatchString(name); got != want {
+			t.Errorf("wholeDisk(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
 func TestDiskSectorsToBytes(t *testing.T) {
 	root := newRoot(t, map[string]string{"proc/diskstats": diskstatsA})
 	got := readDiskCounters(root + "/proc/diskstats")["nvme0n1"]

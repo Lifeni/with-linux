@@ -29,9 +29,11 @@ type diskCounters struct {
 // sectorSize：diskstats 里的「扇区」恒为 512 字节（内核文档口径），与设备物理扇区大小无关。
 const sectorSize = 512
 
-// wholeDisk 只匹配整盘设备。分区不单独统计：其 IO 已计入父设备，重复计会翻倍
-// （本机 nvme0n1p1+p2 的读写量加起来几乎等于 nvme0n1）。loop/ram/zram/mtdblock/dm- 一并排除。
-var wholeDisk = regexp.MustCompile(`^(sd[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+|vd[a-z]+)$`)
+// wholeDisk 只匹配整盘/阵列设备。分区不单独统计：其 IO 已计入父设备，重复计会翻倍
+// （本机 nvme0n1p1+p2 的读写量加起来几乎等于 nvme0n1）。loop/ram/zram/mtdblock/dm-
+// 一并排除：dm 的 IO 通常已由底层物理盘体现，重复列出会让图表与明细展示同一份流量。
+// hd/xvd/nbd 与 md 则补上常见 IDE、Xen 虚拟盘、网络块设备和软件 RAID。
+var wholeDisk = regexp.MustCompile(`^(sd[a-z]+|hd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+|md[0-9]+|nbd[0-9]+)$`)
 
 // diskstats 的列号（0 起）：2 设备名、5 读扇区、9 写扇区、12 IO 耗时 ms。
 const (
