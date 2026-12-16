@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"image/color"
 	"net"
@@ -365,22 +366,33 @@ func TestKeyboardShortcutsOpenAndRefresh(t *testing.T) {
 func TestKeyboardSelectsDockerContainer(t *testing.T) {
 	f := newFakeServices(t)
 	m := primeDocker(t, fakeModel(t, f))
-	nm, _ := updateModel(m, keyPress('d'))
-	m = nm
+	nm, cmd := updateModel(m, keyPress('d'))
+	m = runCmd(t, nm, cmd)
 	if m.modal != modalDocker {
 		t.Fatalf("d 没有打开 Docker：%d", m.modal)
 	}
+	if c, ok := m.dockerSelected(); !ok || c.ID != "c1" {
+		t.Fatalf("首次打开应自动选中第一项 web，got %+v/%v", c, ok)
+	}
 	nm, _ = updateModel(m, tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
-	if nm.dockerSel != 1 {
-		t.Fatalf("Down 后 dockerSel = %d, want 1", nm.dockerSel)
+	if c, ok := nm.dockerSelected(); !ok || c.ID != "c2" {
+		t.Fatalf("Down 后选中 = %+v/%v, want c2", c, ok)
+	}
+	nm, _ = updateModel(nm, tea.KeyPressMsg(tea.Key{Code: tea.KeyPgUp}))
+	if c, ok := nm.dockerSelected(); !ok || c.ID != "c1" {
+		t.Fatalf("PgUp 后选中 = %+v/%v, want c1", c, ok)
+	}
+	nm, _ = updateModel(nm, tea.KeyPressMsg(tea.Key{Code: tea.KeyPgDown}))
+	if c, ok := nm.dockerSelected(); !ok || c.ID != "c2" {
+		t.Fatalf("PgDown 后选中 = %+v/%v, want c2", c, ok)
 	}
 	nm, _ = updateModel(nm, tea.KeyPressMsg(tea.Key{Code: tea.KeyHome}))
-	if nm.dockerSel != 0 {
-		t.Fatalf("Home 后 dockerSel = %d, want 0", nm.dockerSel)
+	if c, ok := nm.dockerSelected(); !ok || c.ID != "c1" {
+		t.Fatalf("Home 后选中 = %+v/%v, want c1", c, ok)
 	}
 	nm, _ = updateModel(nm, tea.KeyPressMsg(tea.Key{Code: tea.KeyEnd}))
-	if nm.dockerSel != 1 {
-		t.Fatalf("End 后 dockerSel = %d, want 1", nm.dockerSel)
+	if c, ok := nm.dockerSelected(); !ok || c.ID != "c2" {
+		t.Fatalf("End 后选中 = %+v/%v, want c2", c, ok)
 	}
 }
 
@@ -761,13 +773,60 @@ func TestNoWrapAtAnyWidth(t *testing.T) {
 }
 
 type fakeServices struct {
-	svc      monitor.Services
-	starts   atomic.Int32
-	stops    atomic.Int32
-	restarts atomic.Int32
-	mu       sync.Mutex
-	caddy    []string
-	reload   int
+	svc               monitor.Services
+	starts            atomic.Int32
+	stops             atomic.Int32
+	restarts          atomic.Int32
+	mu                sync.Mutex
+	caddy             []string
+	reload            int
+	dockerContainers  []fakeDockerContainer
+	dockerActions     []string
+	dockerLogRequests []string
+	dockerLogs        map[string]string
+}
+
+type fakeDockerContainer struct {
+	ID     string
+	Name   string
+	Image  string
+	State  string
+	Status string
+}
+
+type fakeDockerListEntry struct {
+	ID     string   `json:"Id"`
+	Names  []string `json:"Names"`
+	Image  string   `json:"Image"`
+	State  string   `json:"State"`
+	Status string   `json:"Status"`
+}
+
+func (f *fakeServices) setDockerContainers(containers ...fakeDockerContainer) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dockerContainers = append([]fakeDockerContainer(nil), containers...)
+}
+
+func (f *fakeServices) setDockerLogs(id, body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.dockerLogs == nil {
+		f.dockerLogs = make(map[string]string)
+	}
+	f.dockerLogs[id] = body
+}
+
+func (f *fakeServices) dockerActionLog() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.dockerActions...)
+}
+
+func (f *fakeServices) dockerLogLog() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.dockerLogRequests...)
 }
 
 func (f *fakeServices) countCaddyCalls(prefix string) int {
@@ -784,7 +843,26 @@ func (f *fakeServices) countCaddyCalls(prefix string) int {
 
 func newFakeServices(t *testing.T) *fakeServices {
 	t.Helper()
-	f := &fakeServices{}
+	f := &fakeServices{
+		dockerContainers: []fakeDockerContainer{
+			{ID: "c1", Name: "web", Image: "img/web", State: "running", Status: "Up 2 hours (healthy)"},
+			{ID: "c2", Name: "api", Image: "img/api", State: "exited", Status: "Exited (0) 1 hour ago"},
+		},
+		dockerLogs: make(map[string]string),
+	}
+	var initialLogs strings.Builder
+	for i := 0; i < 60; i++ {
+		fmt.Fprintf(&initialLogs, "filler log %02d\n", i)
+	}
+	initialLogs.WriteString("line one\nline two\nERROR boom\n")
+	f.dockerLogs["c1"] = initialLogs.String()
+	statsJSON := `{
+		"cpu_stats":{"cpu_usage":{"total_usage":1000000000},"system_cpu_usage":10000000000,"online_cpus":8},
+		"memory_stats":{"usage":300,"limit":1000,"stats":{"inactive_file":100}},
+		"pids_stats":{"current":5},
+		"networks":{"eth0":{"rx_bytes":100,"tx_bytes":200}},
+		"blkio_stats":{"io_service_bytes_recursive":[{"op":"read","value":300},{"op":"write","value":400}]}
+	}`
 
 	socket := filepath.Join(t.TempDir(), "docker.sock")
 	ln, err := net.Listen("unix", socket)
@@ -796,46 +874,60 @@ func newFakeServices(t *testing.T) *fakeServices {
 		_, _ = w.Write([]byte(`{"ApiVersion":"1.56"}`))
 	})
 	dmux.HandleFunc("/v1.56/containers/json", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`[
-			{"Id":"c1","Names":["/web"],"Image":"img/web","State":"running","Status":"Up 2 hours (healthy)"},
-			{"Id":"c2","Names":["/api"],"Image":"img/api","State":"exited","Status":"Exited (0) 1 hour ago"}
-		]`))
-	})
-	dmux.HandleFunc("/v1.56/containers/c1/stats", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{
-			"cpu_stats":{"cpu_usage":{"total_usage":1000000000},"system_cpu_usage":10000000000,"online_cpus":8},
-			"memory_stats":{"usage":300,"limit":1000,"stats":{"inactive_file":100}},
-			"pids_stats":{"current":5},
-			"networks":{"eth0":{"rx_bytes":100,"tx_bytes":200}},
-			"blkio_stats":{"io_service_bytes_recursive":[{"op":"read","value":300},{"op":"write","value":400}]}
-		}`))
-	})
-	dmux.HandleFunc("/v1.56/containers/c1/json", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"Config":{"Tty":true}}`))
-	})
-	dmux.HandleFunc("/v1.56/containers/c1/logs", func(w http.ResponseWriter, _ *http.Request) {
-		var b strings.Builder
-		for i := 0; i < 60; i++ {
-			fmt.Fprintf(&b, "filler log %02d\n", i)
+		f.mu.Lock()
+		containers := append([]fakeDockerContainer(nil), f.dockerContainers...)
+		f.mu.Unlock()
+		entries := make([]fakeDockerListEntry, 0, len(containers))
+		for _, c := range containers {
+			entries = append(entries, fakeDockerListEntry{
+				ID:     c.ID,
+				Names:  []string{"/" + c.Name},
+				Image:  c.Image,
+				State:  c.State,
+				Status: c.Status,
+			})
 		}
-		b.WriteString("line one\nline two\nERROR boom\n")
-		_, _ = w.Write([]byte(b.String()))
+		_ = json.NewEncoder(w).Encode(entries)
 	})
-	dmux.HandleFunc("/v1.56/containers/c1/start", func(w http.ResponseWriter, _ *http.Request) {
-		f.starts.Add(1)
-		w.WriteHeader(http.StatusNoContent)
-	})
-	dmux.HandleFunc("/v1.56/containers/c2/start", func(w http.ResponseWriter, _ *http.Request) {
-		f.starts.Add(1)
-		w.WriteHeader(http.StatusNoContent)
-	})
-	dmux.HandleFunc("/v1.56/containers/c1/stop", func(w http.ResponseWriter, _ *http.Request) {
-		f.stops.Add(1)
-		w.WriteHeader(http.StatusNoContent)
-	})
-	dmux.HandleFunc("/v1.56/containers/c1/restart", func(w http.ResponseWriter, _ *http.Request) {
-		f.restarts.Add(1)
-		w.WriteHeader(http.StatusNoContent)
+	dmux.HandleFunc("/v1.56/containers/", func(w http.ResponseWriter, r *http.Request) {
+		rest := strings.TrimPrefix(r.URL.Path, "/v1.56/containers/")
+		parts := strings.Split(rest, "/")
+		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+			http.NotFound(w, r)
+			return
+		}
+		id, op := parts[0], parts[1]
+		switch op {
+		case "stats":
+			_, _ = w.Write([]byte(statsJSON))
+		case "json":
+			_, _ = w.Write([]byte(`{"Config":{"Tty":true}}`))
+		case "logs":
+			f.mu.Lock()
+			body, ok := f.dockerLogs[id]
+			f.dockerLogRequests = append(f.dockerLogRequests, id)
+			f.mu.Unlock()
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write([]byte(body))
+		case "start", "stop", "restart":
+			switch op {
+			case "start":
+				f.starts.Add(1)
+			case "stop":
+				f.stops.Add(1)
+			case "restart":
+				f.restarts.Add(1)
+			}
+			f.mu.Lock()
+			f.dockerActions = append(f.dockerActions, id+":"+op)
+			f.mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
 	})
 	dserver := &http.Server{Handler: dmux}
 	go func() { _ = dserver.Serve(ln) }()
@@ -895,6 +987,30 @@ func primeDocker(t *testing.T, m Model) Model {
 		t.Fatal("Docker 刷新没有命令")
 	}
 	nm, _ := updateModel(m, cmd())
+	return nm
+}
+
+func openDockerModal(t *testing.T, f *fakeServices) Model {
+	t.Helper()
+	m := primeDocker(t, fakeModel(t, f))
+	nm, cmd := updateModel(m, keyPress('d'))
+	return runCmd(t, nm, cmd)
+}
+
+func refreshDockerSnapshot(t *testing.T, m Model) Model {
+	t.Helper()
+	mm, cmd := m.monitor.RefreshDockerNow()
+	m.monitor = mm
+	if cmd == nil {
+		t.Fatal("Docker 刷新没有命令")
+	}
+	return runCmdOnce(t, m, cmd)
+}
+
+func clickDockerListRow(t *testing.T, m Model, row int) Model {
+	t.Helper()
+	r := m.modalRect()
+	nm, _ := updateModel(m, tea.MouseClickMsg{X: r.X + 10, Y: r.Y + 4 + row, Button: tea.MouseLeft})
 	return nm
 }
 
@@ -1274,8 +1390,8 @@ func TestDockerModalButtonsAndLogs(t *testing.T) {
 
 	nm, _ = clickModalLine(t, m, "api", 10)
 	m = nm
-	if m.dockerSel != 1 {
-		t.Fatalf("点 api 后 dockerSel = %d", m.dockerSel)
+	if m.dockerSelectedID != "c2" {
+		t.Fatalf("点 api 后 dockerSelectedID = %q, want c2", m.dockerSelectedID)
 	}
 	nm, cmd := clickModalLabel(t, m, "[启动]")
 	m = runCmd(t, nm, cmd)
@@ -1293,6 +1409,9 @@ func TestDockerModalButtonsAndLogs(t *testing.T) {
 	m = runCmd(t, nm, cmd)
 	if got := f.restarts.Load(); got != 1 {
 		t.Fatalf("restart = %d, want 1", got)
+	}
+	if got := strings.Join(f.dockerActionLog(), ","); got != "c2:start,c1:stop,c1:restart" {
+		t.Fatalf("Docker 操作目标 = %q", got)
 	}
 	nm, cmd = clickModalLabel(t, m, "[日志]")
 	m = runCmd(t, nm, cmd)
@@ -1549,6 +1668,19 @@ func TestDockerListFilterAndSort(t *testing.T) {
 		t.Fatalf("过滤后选中容器 = %+v/%v, want api", c, ok)
 	}
 
+	// 清空过滤保留原选中容器，而不是重置到列表第一项。
+	nm, _ = clickModalLabel(t, m, "[过滤]")
+	m = nm
+	for range m.dockerFilterDraft {
+		nm, _ = updateModel(m, tea.KeyPressMsg(tea.Key{Code: tea.KeyBackspace}))
+		m = nm
+	}
+	nm, _ = clickModalLabel(t, m, "[应用]")
+	m = nm
+	if c, ok := m.dockerSelected(); !ok || c.ID != "c2" {
+		t.Fatalf("清空过滤后选中容器 = %+v/%v, want c2", c, ok)
+	}
+
 	// 重新打开会清空过滤与会话内排序。
 	nm, _ = updateModel(m, tea.KeyPressMsg(tea.Key{Code: tea.KeyEsc}))
 	m = nm
@@ -1560,11 +1692,17 @@ func TestDockerListFilterAndSort(t *testing.T) {
 	if containers[0].Name != "api" {
 		t.Fatalf("名称升序应以 api 开头：%+v", containers)
 	}
+	if c, ok := m.dockerSelected(); !ok || c.ID != "c1" {
+		t.Fatalf("切换排序不应改变选中容器，got %+v/%v", c, ok)
+	}
 	nm, _ = clickModalLabel(t, m, "[名称")
 	m = nm
 	containers = m.dockerContainers()
 	if containers[0].Name != "web" {
 		t.Fatalf("再次点名称应切换为降序：%+v", containers)
+	}
+	if c, ok := m.dockerSelected(); !ok || c.ID != "c1" {
+		t.Fatalf("再次切换排序后选中容器 = %+v/%v, want c1", c, ok)
 	}
 	nm, _ = clickModalLabel(t, m, "[内存")
 	m = nm
@@ -1575,6 +1713,280 @@ func TestDockerListFilterAndSort(t *testing.T) {
 	if !containers[0].HasStats {
 		t.Fatalf("内存排序应把有统计的容器排在前面：%+v", containers)
 	}
+
+	// 过滤无匹配时清空选中，且不自动回落到其他容器。
+	nm, _ = clickModalLabel(t, m, "[过滤]")
+	m = nm
+	m = typeText(m, "zzz")
+	nm, _ = clickModalLabel(t, m, "[应用]")
+	m = nm
+	if _, ok := m.dockerSelected(); ok || m.dockerSelectedID != "" {
+		t.Fatalf("无匹配过滤后仍选中 %q", m.dockerSelectedID)
+	}
+}
+
+func TestDockerAutoSelectsFirstWhenListFirstLoads(t *testing.T) {
+	f := newFakeServices(t)
+	m := fakeModel(t, f)
+	nm, cmd := updateModel(m, keyPress('d'))
+	if cmd == nil {
+		t.Fatal("打开 Docker 弹窗没有触发刷新")
+	}
+	m = nm
+	if !m.dockerAutoSelect || m.dockerSelectedID != "" {
+		t.Fatalf("列表尚未加载时 auto=%v id=%q", m.dockerAutoSelect, m.dockerSelectedID)
+	}
+	if page := plainPage(m.modalWindow()); !strings.Contains(page, "首次查询中") {
+		t.Fatalf("首次查询态不对：\n%s", page)
+	}
+	m = runCmdOnce(t, m, cmd)
+	if m.dockerAutoSelect || m.dockerSelectedID != "c1" {
+		t.Fatalf("列表首次出现后 auto=%v id=%q, want c1", m.dockerAutoSelect, m.dockerSelectedID)
+	}
+}
+
+func TestDockerSelectionSurvivesRefreshReorderAndSort(t *testing.T) {
+	f := newFakeServices(t)
+	m := openDockerModal(t, f)
+	nm, _ := updateModel(m, tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
+	m = nm
+	if c, ok := m.dockerSelected(); !ok || c.ID != "c2" {
+		t.Fatalf("切换选中失败：%+v/%v", c, ok)
+	}
+
+	f.setDockerContainers(
+		fakeDockerContainer{ID: "c2", Name: "api", Image: "img/api", State: "running", Status: "Up 1 minute"},
+		fakeDockerContainer{ID: "c1", Name: "web", Image: "img/web", State: "running", Status: "Up 2 hours"},
+	)
+	m = refreshDockerSnapshot(t, m)
+	if c, ok := m.dockerSelected(); !ok || c.ID != "c2" || m.dockerSelectedID != "c2" {
+		t.Fatalf("重排刷新后选中漂移：%+v/%v id=%q", c, ok, m.dockerSelectedID)
+	}
+
+	nm, _ = clickModalLabel(t, m, "[名称")
+	m = nm
+	if c, ok := m.dockerSelected(); !ok || c.ID != "c2" {
+		t.Fatalf("排序后选中漂移：%+v/%v", c, ok)
+	}
+	nm, _ = clickModalLabel(t, m, "[名称")
+	m = nm
+	if c, ok := m.dockerSelected(); !ok || c.ID != "c2" {
+		t.Fatalf("反向排序后选中漂移：%+v/%v", c, ok)
+	}
+
+	nm, cmd := clickModalLabel(t, m, "[重启]")
+	m = runCmd(t, nm, cmd)
+	if got := strings.Join(f.dockerActionLog(), ","); got != "c2:restart" {
+		t.Fatalf("重启目标 = %q, want c2:restart", got)
+	}
+	if c, ok := m.dockerSelected(); !ok || c.ID != "c2" {
+		t.Fatalf("操作刷新后选中漂移：%+v/%v", c, ok)
+	}
+}
+
+func TestDockerSelectionClearsWhenContainerDisappears(t *testing.T) {
+	f := newFakeServices(t)
+	m := openDockerModal(t, f)
+	nm, _ := updateModel(m, tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
+	m = nm
+
+	f.setDockerContainers(
+		fakeDockerContainer{ID: "c1", Name: "web", Image: "img/web", State: "running", Status: "Up 2 hours"},
+	)
+	m = refreshDockerSnapshot(t, m)
+	if m.dockerSelectedID != "" || m.dockerAutoSelect {
+		t.Fatalf("容器消失后 id=%q auto=%v", m.dockerSelectedID, m.dockerAutoSelect)
+	}
+	if c, ok := m.dockerSelected(); ok {
+		t.Fatalf("容器消失后仍选中 %+v", c)
+	}
+	page := plainPage(m.modalWindow())
+	for _, want := range []string{"web", "未选择容器", "[刷新]", "[关闭]"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("无选中列表缺少 %q：\n%s", want, page)
+		}
+	}
+	for _, hidden := range []string{"[启动]", "[停止]", "[重启]", "[日志]"} {
+		if strings.Contains(page, hidden) {
+			t.Fatalf("无选中列表不应出现 %q：\n%s", hidden, page)
+		}
+	}
+
+	m = refreshDockerSnapshot(t, m)
+	if _, ok := m.dockerSelected(); ok {
+		t.Fatal("后续刷新不应自动回落到第一项")
+	}
+
+	nm, _ = updateModel(m, tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
+	m = nm
+	if c, ok := m.dockerSelected(); !ok || c.ID != "c1" {
+		t.Fatalf("显式键盘选择应选中第一项，got %+v/%v", c, ok)
+	}
+}
+
+func TestDockerRowClickUsesRenderedRowIdentity(t *testing.T) {
+	f := newFakeServices(t)
+	prefix := strings.Repeat("container-", 5)
+	f.setDockerContainers(
+		fakeDockerContainer{ID: "long-a", Name: prefix + "alpha", Image: "img/a", State: "running", Status: "Up"},
+		fakeDockerContainer{ID: "long-b", Name: prefix + "beta", Image: "img/a", State: "running", Status: "Up"},
+	)
+	m := openDockerModal(t, f)
+	rows := m.dockerListWindow(m.modalMaxHeight() - 2)
+	if rows.end-rows.start != 2 {
+		t.Fatalf("可见行数 = %d, want 2", rows.end-rows.start)
+	}
+	innerW := m.dockerModalWidth() - 4
+	nameW := max(innerW-27, 8)
+	if m.dockerRow(rows.containers[0], false, innerW, nameW) !=
+		m.dockerRow(rows.containers[1], false, innerW, nameW) {
+		t.Fatal("测试前提不成立：两条截断后的未选中行应完全一致")
+	}
+
+	m = clickDockerListRow(t, m, 1)
+	if c, ok := m.dockerSelected(); !ok || c.ID != "long-b" {
+		t.Fatalf("点第二行选中了 %+v/%v, want long-b", c, ok)
+	}
+	nm, cmd := clickModalLabel(t, m, "[重启]")
+	m = runCmd(t, nm, cmd)
+	if got := strings.Join(f.dockerActionLog(), ","); got != "long-b:restart" {
+		t.Fatalf("重启目标 = %q, want long-b:restart", got)
+	}
+}
+
+func TestDockerRowClickUsesScrollWindowOffset(t *testing.T) {
+	f := newFakeServices(t)
+	containers := make([]fakeDockerContainer, 0, 16)
+	for i := 0; i < 16; i++ {
+		id := fmt.Sprintf("c%02d", i)
+		name := fmt.Sprintf("svc-%02d", i)
+		containers = append(containers, fakeDockerContainer{
+			ID: id, Name: name, Image: "img/" + name, State: "running", Status: "Up",
+		})
+	}
+	f.setDockerContainers(containers...)
+	m := openDockerModal(t, f)
+	nm, _ := updateModel(m, tea.KeyPressMsg(tea.Key{Code: tea.KeyEnd}))
+	m = nm
+	rows := m.dockerListWindow(m.modalMaxHeight() - 2)
+	if rows.start <= 0 || rows.end-rows.start >= len(rows.containers) {
+		t.Fatalf("测试前提不成立：start=%d end=%d total=%d", rows.start, rows.end, len(rows.containers))
+	}
+	want := rows.containers[rows.start].ID
+	m = clickDockerListRow(t, m, 0)
+	if c, ok := m.dockerSelected(); !ok || c.ID != want {
+		t.Fatalf("点首个可见行选中了 %+v/%v, want %s", c, ok, want)
+	}
+}
+
+func TestDockerLogsStayBoundToLogID(t *testing.T) {
+	const (
+		idA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		idB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	)
+	setup := func(t *testing.T) (*fakeServices, Model) {
+		t.Helper()
+		f := newFakeServices(t)
+		f.setDockerContainers(
+			fakeDockerContainer{ID: idA, Name: "alpha", Image: "img/a", State: "running", Status: "Up 1 hour"},
+			fakeDockerContainer{ID: idB, Name: "beta", Image: "img/b", State: "running", Status: "Up 2 hours"},
+		)
+		f.setDockerLogs(idA, "alpha log line\n")
+		f.setDockerLogs(idB, "beta log line\n")
+		m := openDockerModal(t, f)
+		if c, ok := m.dockerSelected(); !ok || c.ID != idA {
+			t.Fatalf("打开后选中 = %+v/%v, want %s", c, ok, idA)
+		}
+		nm, cmd := clickModalLabel(t, m, "[日志]")
+		if cmd == nil {
+			t.Fatal("进入日志没有触发读取")
+		}
+		m = runCmdOnce(t, nm, cmd)
+		if got := m.monitor.DockerLogsState().ID; got != idA {
+			t.Fatalf("日志绑定 ID = %q, want %s", got, idA)
+		}
+		return f, m
+	}
+
+	t.Run("missing container keeps log id and clears list selection", func(t *testing.T) {
+		f, m := setup(t)
+		if page := plainPage(m.modalWindow()); !strings.Contains(page, "日志 alpha") || !strings.Contains(page, "alpha log line") {
+			t.Fatalf("日志视图不对：\n%s", page)
+		}
+
+		f.setDockerContainers(
+			fakeDockerContainer{ID: idB, Name: "beta", Image: "img/b", State: "running", Status: "Up 2 hours"},
+		)
+		m = refreshDockerSnapshot(t, m)
+		if m.dockerSelectedID != "" || m.dockerAutoSelect {
+			t.Fatalf("日志所属容器消失后列表 id=%q auto=%v", m.dockerSelectedID, m.dockerAutoSelect)
+		}
+		page := plainPage(m.modalWindow())
+		if !strings.Contains(page, "日志 "+shortID(idA)) || !strings.Contains(page, "alpha log line") {
+			t.Fatalf("日志视图没有继续绑定原 ID：\n%s", page)
+		}
+
+		before := len(f.dockerLogLog())
+		nm, cmd := updateModel(m, keyPress('r'))
+		if cmd == nil {
+			t.Fatal("日志模式 r 没有触发刷新")
+		}
+		m = runCmdOnce(t, nm, cmd)
+		requests := f.dockerLogLog()
+		if len(requests) != before+1 || requests[len(requests)-1] != idA {
+			t.Fatalf("r 刷新日志请求 = %v, want 追加 %s", requests, idA)
+		}
+
+		before = len(requests)
+		nm, cmd = clickModalLabel(t, m, "[刷新]")
+		if cmd == nil {
+			t.Fatal("日志 [刷新] 没有触发读取")
+		}
+		m = runCmdOnce(t, nm, cmd)
+		requests = f.dockerLogLog()
+		if len(requests) != before+1 || requests[len(requests)-1] != idA {
+			t.Fatalf("[刷新] 日志请求 = %v, want 追加 %s", requests, idA)
+		}
+
+		nm, _ = clickModalLabel(t, m, "[返回]")
+		m = nm
+		if m.dockerMode != dockerList || m.dockerSelectedID != "" || m.dockerAutoSelect {
+			t.Fatalf("返回列表后 mode=%d id=%q auto=%v", m.dockerMode, m.dockerSelectedID, m.dockerAutoSelect)
+		}
+		page = plainPage(m.modalWindow())
+		if !strings.Contains(page, "beta") || !strings.Contains(page, "未选择容器") {
+			t.Fatalf("返回列表后显示不对：\n%s", page)
+		}
+		for _, hidden := range []string{"[启动]", "[停止]", "[重启]", "[日志]"} {
+			if strings.Contains(page, hidden) {
+				t.Fatalf("返回后不应出现 %q：\n%s", hidden, page)
+			}
+		}
+	})
+
+	t.Run("present container restores selection after return", func(t *testing.T) {
+		f, m := setup(t)
+		f.setDockerContainers(
+			fakeDockerContainer{ID: idB, Name: "beta", Image: "img/b", State: "running", Status: "Up 2 hours"},
+		)
+		m = refreshDockerSnapshot(t, m)
+		if m.dockerSelectedID != "" {
+			t.Fatalf("日志容器暂时消失后列表仍选中 %q", m.dockerSelectedID)
+		}
+		f.setDockerContainers(
+			fakeDockerContainer{ID: idB, Name: "beta", Image: "img/b", State: "running", Status: "Up 2 hours"},
+			fakeDockerContainer{ID: idA, Name: "alpha", Image: "img/a", State: "running", Status: "Up 1 hour"},
+		)
+		m = refreshDockerSnapshot(t, m)
+		if m.dockerSelectedID != "" || m.dockerAutoSelect {
+			t.Fatalf("恢复快照不应在日志模式自动选列表，id=%q auto=%v", m.dockerSelectedID, m.dockerAutoSelect)
+		}
+		nm, _ := clickModalLabel(t, m, "[返回]")
+		m = nm
+		if c, ok := m.dockerSelected(); !ok || c.ID != idA {
+			t.Fatalf("返回列表后选中 = %+v/%v, want %s", c, ok, idA)
+		}
+	})
 }
 
 func TestCaddyConfigSearchAndScrollIndicators(t *testing.T) {

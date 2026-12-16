@@ -77,7 +77,8 @@ type Model struct {
 
 	// Docker 弹窗内部状态。
 	dockerMode        dockerModalMode
-	dockerSel         int
+	dockerSelectedID  string
+	dockerAutoSelect  bool
 	dockerFilter      string
 	dockerFilterDraft string
 	dockerFiltering   bool
@@ -550,7 +551,8 @@ func (m Model) openDocker() (Model, tea.Cmd) {
 	m.modal = modalDocker
 	m.monitor = m.monitor.SetDockerDemand(true).SetCaddyDemand(false)
 	m.dockerMode = dockerList
-	m.dockerSel = 0
+	m.dockerSelectedID = ""
+	m.dockerAutoSelect = true
 	m.dockerFilter = ""
 	m.dockerFilterDraft = ""
 	m.dockerFiltering = false
@@ -562,6 +564,7 @@ func (m Model) openDocker() (Model, tea.Cmd) {
 	m.dockerLogScroll = -1
 	mm, cmd := m.monitor.RefreshDockerNow()
 	m.monitor = mm
+	m = m.syncDockerSelection()
 	return m, cmd
 }
 
@@ -601,11 +604,85 @@ func (m Model) stopDividerDrag() Model {
 
 func (m Model) dockerSelected() (docker.Container, bool) {
 	containers := m.dockerContainers()
-	if len(containers) == 0 {
+	i := findDockerContainer(containers, m.dockerSelectedID)
+	if i < 0 {
 		return docker.Container{}, false
 	}
-	i := clamp(m.dockerSel, 0, len(containers)-1)
 	return containers[i], true
+}
+
+func findDockerContainer(containers []docker.Container, id string) int {
+	if id == "" {
+		return -1
+	}
+	for i := range containers {
+		if containers[i].ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// syncDockerSelection 让选中项绑定稳定的容器 ID：首次有列表时自动选第一项，
+// 选中容器从成功快照中消失后清空且不回落到其他容器。
+func (m Model) syncDockerSelection() Model {
+	if m.modal != modalDocker {
+		return m
+	}
+	s := m.monitor.DockerSnapshot()
+	if !m.monitor.DockerLoaded() || s.Err != nil {
+		return m
+	}
+	containers := m.dockerContainers()
+	if m.dockerAutoSelect {
+		if len(containers) > 0 {
+			m.dockerSelectedID = containers[0].ID
+			m.dockerAutoSelect = false
+		}
+		return m
+	}
+	if m.dockerSelectedID != "" && findDockerContainer(containers, m.dockerSelectedID) < 0 {
+		m.dockerSelectedID = ""
+	}
+	return m
+}
+
+type dockerListRows struct {
+	containers []docker.Container
+	selected   int
+	start      int
+	end        int
+}
+
+// dockerListWindow 计算列表当前可见的容器窗口；渲染与鼠标命中共用同一份结果。
+func (m Model) dockerListWindow(limit int) dockerListRows {
+	containers := m.dockerContainers()
+	rows := dockerListRows{
+		containers: containers,
+		selected:   findDockerContainer(containers, m.dockerSelectedID),
+	}
+	if len(containers) == 0 {
+		return rows
+	}
+	visible := max(limit-5, 1)
+	if !m.dockerFiltering {
+		innerW := m.dockerModalWidth() - 4
+		detailRows := 1
+		if rows.selected >= 0 {
+			detailRows = len(m.dockerDetailLines(containers[rows.selected], innerW))
+		}
+		fixed := 3 /*summary+controls+header*/ + 1 /*blank*/ + detailRows + 2 /*separator+footer*/
+		if text, _ := m.dockerActionFeedback(); text != "" {
+			fixed++
+		}
+		visible = max(limit-fixed, 1)
+	}
+	visible = min(visible, len(containers))
+	if rows.selected >= 0 {
+		rows.start = clamp(rows.selected-visible/2, 0, len(containers)-visible)
+	}
+	rows.end = rows.start + visible
+	return rows
 }
 
 // dockerContainers 返回当前过滤与排序后的派生列表；底层快照不改。
@@ -687,16 +764,16 @@ func (m Model) dockerClick(msg tea.MouseClickMsg, r overlay.Rect) (Model, tea.Cm
 	if bodyIdx < 0 || bodyIdx >= len(body) {
 		return m, nil
 	}
-	window := m.modalWindow()
+	visible := m.modalWindow()
 	visibleY := msg.Y - r.Y
-	if visibleY < 0 || visibleY >= len(window) {
+	if visibleY < 0 || visibleY >= len(visible) {
 		return m, nil
 	}
-	line := window[visibleY]
+	line := visible[visibleY]
 	x := msg.X - r.X
-	c, hasSel := m.dockerSelected()
 
 	if m.dockerMode == dockerLogs {
+		logsID := m.monitor.DockerLogsState().ID
 		if m.dockerLogFiltering {
 			switch {
 			case buttonHit(line, x, "[应用]"):
@@ -713,14 +790,13 @@ func (m Model) dockerClick(msg tea.MouseClickMsg, r overlay.Rect) (Model, tea.Cm
 		case buttonHit(line, x, "[关闭]"):
 			return m.closeModal(), nil
 		case buttonHit(line, x, "[返回]"):
-			m.dockerMode = dockerList
-			return m, nil
+			return m.leaveDockerLogs(), nil
 		case buttonHit(line, x, "[过滤]"):
 			m.dockerLogFiltering = true
 			m.dockerLogFilterDraft = m.dockerLogFilter
 			return m, nil
-		case buttonHit(line, x, "[刷新]") && hasSel:
-			mm, cmd := m.monitor.FetchDockerLogs(c.ID)
+		case buttonHit(line, x, "[刷新]") && logsID != "":
+			mm, cmd := m.monitor.FetchDockerLogs(logsID)
 			m.monitor = mm
 			m.dockerLogScroll = -1
 			return m, cmd
@@ -733,7 +809,7 @@ func (m Model) dockerClick(msg tea.MouseClickMsg, r overlay.Rect) (Model, tea.Cm
 		case buttonHit(line, x, "[应用]"):
 			m.dockerFilter = strings.TrimSpace(m.dockerFilterDraft)
 			m.dockerFiltering = false
-			m.dockerSel = 0
+			m = m.applyDockerFilterSelection()
 		case buttonHit(line, x, "[取消]"):
 			m.dockerFiltering = false
 			m.dockerFilterDraft = m.dockerFilter
@@ -741,6 +817,7 @@ func (m Model) dockerClick(msg tea.MouseClickMsg, r overlay.Rect) (Model, tea.Cm
 		return m, nil
 	}
 
+	c, hasSel := m.dockerSelected()
 	switch {
 	case buttonHit(line, x, "[关闭]"):
 		return m.closeModal(), nil
@@ -760,7 +837,7 @@ func (m Model) dockerClick(msg tea.MouseClickMsg, r overlay.Rect) (Model, tea.Cm
 		return m.toggleDockerSort(dockerSortMem), nil
 	case buttonHit(line, x, "[状态"):
 		return m.toggleDockerSort(dockerSortState), nil
-	case buttonHit(line, x, "[日志]"):
+	case hasSel && buttonHit(line, x, "[日志]"):
 		return m.enterDockerLogs()
 	case hasSel && buttonHit(line, x, "[重启]"):
 		mm, cmd := m.monitor.DockerAction(c.ID, docker.ActionRestart)
@@ -776,17 +853,37 @@ func (m Model) dockerClick(msg tea.MouseClickMsg, r overlay.Rect) (Model, tea.Cm
 		return m, cmd
 	}
 
-	containers := m.dockerContainers()
-	innerW := m.dockerModalWidth() - 4
-	nameW := max(innerW-27, 8)
-	for i, cc := range containers {
-		if body[bodyIdx] == m.dockerRow(cc, false, innerW, nameW) ||
-			body[bodyIdx] == m.dockerRow(cc, true, innerW, nameW) {
-			m.dockerSel = i
-			return m, nil
-		}
+	rows := m.dockerListWindow(limit)
+	rowOffset := bodyIdx - 3
+	if rowOffset < 0 || rowOffset >= rows.end-rows.start {
+		return m, nil
 	}
+	idx := rows.start + rowOffset
+	if idx < 0 || idx >= len(rows.containers) {
+		return m, nil
+	}
+	m.dockerSelectedID = rows.containers[idx].ID
+	m.dockerAutoSelect = false
 	return m, nil
+}
+
+// applyDockerFilterSelection 在应用列表过滤后更新选择：非空过滤选首个匹配项，
+// 清空过滤保留原选中 ID（若仍存在）。
+func (m Model) applyDockerFilterSelection() Model {
+	m.dockerAutoSelect = false
+	containers := m.dockerContainers()
+	if m.dockerFilter != "" {
+		if len(containers) > 0 {
+			m.dockerSelectedID = containers[0].ID
+		} else {
+			m.dockerSelectedID = ""
+		}
+		return m
+	}
+	if m.dockerSelectedID != "" && findDockerContainer(containers, m.dockerSelectedID) < 0 {
+		m.dockerSelectedID = ""
+	}
+	return m
 }
 
 func (m Model) toggleDockerSort(key dockerSortKey) Model {
@@ -796,7 +893,6 @@ func (m Model) toggleDockerSort(key dockerSortKey) Model {
 		m.dockerSort = key
 		m.dockerSortDesc = false
 	}
-	m.dockerSel = 0
 	return m
 }
 
@@ -916,6 +1012,22 @@ func (m Model) enterDockerLogs() (Model, tea.Cmd) {
 	return m, cmd
 }
 
+// leaveDockerLogs 返回容器列表，并按日志绑定的 ID 恢复选择；
+// 原容器已不在当前列表时不回落到其他容器。
+func (m Model) leaveDockerLogs() Model {
+	id := m.monitor.DockerLogsState().ID
+	m.dockerMode = dockerList
+	m.dockerSelectedID = ""
+	m.dockerAutoSelect = false
+	if id != "" {
+		containers := m.dockerContainers()
+		if findDockerContainer(containers, id) >= 0 {
+			m.dockerSelectedID = id
+		}
+	}
+	return m
+}
+
 func (m Model) dockerScrollBy(delta int) Model {
 	lines := m.dockerLogFilteredLines()
 	view := m.dockerLogViewRows()
@@ -1010,24 +1122,43 @@ func (m Model) keyScroll(key string) Model {
 		return m
 	}
 	if m.modal == modalDocker && m.dockerMode == dockerList {
-		n := len(m.dockerContainers())
+		containers := m.dockerContainers()
+		n := len(containers)
 		if n == 0 {
 			return m
 		}
+		cur := findDockerContainer(containers, m.dockerSelectedID)
+		next := 0
 		switch key {
 		case "up":
-			m.dockerSel = clamp(m.dockerSel-1, 0, n-1)
+			if cur < 0 {
+				next = n - 1
+			} else {
+				next = cur - 1
+			}
 		case "down":
-			m.dockerSel = clamp(m.dockerSel+1, 0, n-1)
+			if cur >= 0 {
+				next = cur + 1
+			}
 		case "pgup":
-			m.dockerSel = clamp(m.dockerSel-5, 0, n-1)
+			if cur < 0 {
+				next = n - 1
+			} else {
+				next = cur - 5
+			}
 		case "pgdown":
-			m.dockerSel = clamp(m.dockerSel+5, 0, n-1)
+			if cur >= 0 {
+				next = cur + 5
+			}
 		case "home":
-			m.dockerSel = 0
+			next = 0
 		case "end":
-			m.dockerSel = n - 1
+			next = n - 1
+		default:
+			return m
 		}
+		m.dockerSelectedID = containers[clamp(next, 0, n-1)].ID
+		m.dockerAutoSelect = false
 		return m
 	}
 	if m.modal != modalNone {
@@ -1075,8 +1206,8 @@ func (m Model) keyScroll(key string) Model {
 func (m Model) keyRefresh() (Model, tea.Cmd) {
 	switch {
 	case m.modal == modalDocker && m.dockerMode == dockerLogs:
-		if c, ok := m.dockerSelected(); ok {
-			mm, cmd := m.monitor.FetchDockerLogs(c.ID)
+		if id := m.monitor.DockerLogsState().ID; id != "" {
+			mm, cmd := m.monitor.FetchDockerLogs(id)
 			m.monitor = mm
 			return m, cmd
 		}
@@ -1450,6 +1581,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	mm, mc := m.monitor.Update(msg)
 	sm, sc := m.settings.Update(msg)
 	m.monitor, m.settings = mm, sm
+	m = m.syncDockerSelection()
 	return m, tea.Batch(mc, sc)
 }
 

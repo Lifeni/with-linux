@@ -1603,3 +1603,23 @@ ok  	with-linux/internal/app	0.093s
 - 文档检查：11 个 Markdown 文件、44 条相对链接全部可达；`docs/` 除约定的 `README.md` 外均为小写短横线；`AGENTS.md` 为 7,565 字节，低于 24 KB 目标。
 - `go test -race` 未在本机运行：RK3588 的 39 位用户地址空间不满足 race 运行时要求，继续由 GitHub Actions 的 amd64 runner 覆盖。
 - 本次未 commit、未 push、未打 tag，未修改版本号。
+
+## 2026-12-16 · Docker 弹窗选中与日志绑定修复
+
+### 实现
+
+- Docker 弹窗选中状态由列表下标改为稳定容器 ID：首次打开且列表出现时自动选第一项；刷新与切换排序保持同一容器；选中容器从成功快照中消失后清空 ID、禁用自动选择且不回落到第一项；应用非空过滤选首个匹配项，清空过滤保留原选中 ID（若仍存在）。
+- `[启动]`/`[停止]`/`[重启]`/`[日志]` 与日志刷新只使用精确选中的容器 ID；无选中时详情区显示「未选择容器」并隐藏这些操作按钮，保留 `[刷新]`/`[关闭]`；键盘选择在无选中状态下显式选择首/末项。
+- 抽出 `dockerListWindow` 供列表渲染与鼠标命中共用，按 `bodyIdx - 3` 映射到可见窗口中的容器下标；超长容器名截断后即使整行文本相同，也不再点错行。
+- 日志标题、日志 `[刷新]` 与日志模式 `r` 统一绑定 `monitor.DockerLogsState().ID`；标题容器名按日志 ID 从原始 Docker 快照查找，找不到时回退短 ID；`[返回]` 时若日志容器仍在当前列表则恢复选中，否则清空并禁用自动选择。
+
+### 验证
+
+- `gofmt -l .` 无输出；`go mod tidy -diff` 无差异；`go vet ./...` 与 `git diff --check` 通过。
+- `go test -count=1 ./...` 与 `go test -shuffle=on -count=1 ./...` 全部通过，新增/更新覆盖：首开自动选中、刷新重排与切换排序后保持 ID、容器消失不回落、长名称截断同名行点击、滚动窗口 `rows.start > 0` 点击、过滤/清空过滤行为、日志 ID 固定刷新以及返回列表恢复/清空选中。
+- 独立只读子代理复审代码：未发现 Critical/High/Medium 功能缺陷；指出两处 Low 测试盲区（滚动窗口偏移点击、日志返回恢复路径），均已补成可失败的回归用例并复核通过。
+- `CGO_ENABLED=0` 的 `linux/amd64` 与 `linux/arm64` 构建通过，`file` 均报告 `statically linked`。
+- 构建并覆盖安装 `dist/with-linux_0.6.0_arm64.deb`：deb SHA-256 为 `47ce9b5584c8cec6a4412bafe73c3b8575d10e0f4b83a60aa4cec1131a02c95e`，`/usr/bin/wl` 与 `dist/pkg/wl-linux-arm64` 同为 `0c6941c29aa71f66419d4c5342cdc1ae2b4ac2937363bf6fd7dd5d19b171bb4f`；`dpkg-query` → `0.6.0 arm64 install ok installed`，`wl --version` → `wl 0.6.0`，`dpkg -V with-linux` 无差异。
+- 120×40 隔离 tmux socket ＋ 临时 `XDG_CONFIG_HOME` 对已安装 `/usr/bin/wl` 冒烟：主页、帮助、设置、Caddy 与 Docker 弹窗均可打开，各弹窗 `Esc` 可关闭，`q` 正常退出；未触碰真实配置。
+- 本机 `/var/run/docker.sock` 当前没有可达的 Docker 守护进程，真实 TTY 下 Docker 弹窗显示不可达态，无法实拍容器列表与日志；列表选择、滚动映射、误操作保护与日志 ID 绑定由假 Unix socket 单测在沙箱外完整覆盖。
+- 本次未 commit、未 push、未打 tag，未修改版本号。

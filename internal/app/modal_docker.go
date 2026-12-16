@@ -39,40 +39,38 @@ func (m Model) dockerBody(limit int) []string {
 
 func (m Model) dockerListBody(limit int) []string {
 	s := m.monitor.DockerSnapshot()
-	body := make([]string, 0, limit)
 	if !m.monitor.DockerLoaded() {
 		w := m.dockerModalWidth() - 4
-		body = append(body, chart.Dim.Render("首次查询中…"), "", chart.Dim.Render(strings.Repeat("─", w)),
-			buttonLine(w, []string{"[刷新]"}, []string{"[关闭]"}))
-		return body
+		return []string{chart.Dim.Render("首次查询中…"), "", chart.Dim.Render(strings.Repeat("─", w)),
+			buttonLine(w, []string{"[刷新]"}, []string{"[关闭]"})}
 	}
 	if s.Err != nil {
 		w := m.dockerModalWidth() - 4
-		body = append(body, chart.Red.Render("Docker 不可达"), chart.Dim.Render(shortErrorText(s.Err)), "",
-			chart.Dim.Render(strings.Repeat("─", w)), buttonLine(w, []string{"[刷新]"}, []string{"[关闭]"}))
-		return body
+		return []string{chart.Red.Render("Docker 不可达"), chart.Dim.Render(shortErrorText(s.Err)), "",
+			chart.Dim.Render(strings.Repeat("─", w)), buttonLine(w, []string{"[刷新]"}, []string{"[关闭]"})}
 	}
+	innerW := m.dockerModalWidth() - 4
 	summary := alignedCells([]alignedCell{
 		{label: "容器", value: fmt.Sprintf("%d 个 · %d 运行", s.Total, s.Running)},
 		{label: "CPU", value: chart.Pct(s.CPUPercent)},
 		{label: "内存", value: chart.Bytes(float64(s.MemUsage))},
-	}, m.dockerModalWidth()-4, chart.Dim)
-	body = append(body, summary)
-	innerW := m.dockerModalWidth() - 4
+	}, innerW, chart.Dim)
 	containers := m.dockerContainers()
 	nameW := max(innerW-27, 8)
 	header := "    " + padCell("容器", nameW) + " " + padRight("CPU", 5) + " " +
 		padRight("内存", 8) + " " + padRight("状态", 7)
+	rows := m.dockerListWindow(limit)
 	if m.dockerFiltering {
-		draft := "过滤：" + m.dockerFilterDraft + "█"
-		body = append(body, chart.Dim.Render(chart.ClampTo(draft, innerW)),
-			chart.Dim.Render(chart.ClampTo(header, innerW)))
-		rows := max(limit-5, 1)
+		body := []string{
+			summary,
+			chart.Dim.Render(chart.ClampTo("过滤："+m.dockerFilterDraft+"█", innerW)),
+			chart.Dim.Render(chart.ClampTo(header, innerW)),
+		}
 		if len(containers) == 0 {
 			body = append(body, chart.Dim.Render("暂无匹配容器"))
 		} else {
-			for i := 0; i < len(containers) && i < rows; i++ {
-				body = append(body, m.dockerRow(containers[i], i == 0, innerW, nameW))
+			for i := rows.start; i < rows.end; i++ {
+				body = append(body, m.dockerRow(containers[i], i == rows.selected, innerW, nameW))
 			}
 		}
 		body = append(body, chart.Dim.Render(strings.Repeat("─", innerW)),
@@ -85,7 +83,11 @@ func (m Model) dockerListBody(limit int) []string {
 
 	if len(containers) == 0 {
 		controls, _ := m.dockerListControls(innerW, 0, 0, 0)
-		body = append(body, controls, chart.Dim.Render(chart.ClampTo(header, innerW)))
+		body := []string{
+			summary,
+			controls,
+			chart.Dim.Render(chart.ClampTo(header, innerW)),
+		}
 		if s.Total == 0 {
 			body = append(body, chart.Dim.Render("没有容器"))
 		} else {
@@ -99,40 +101,35 @@ func (m Model) dockerListBody(limit int) []string {
 		return body
 	}
 
-	sel := clamp(m.dockerSel, 0, len(containers)-1)
-	feedback := ""
-	if text, style := m.dockerActionFeedback(); text != "" {
-		feedback = style.Render(chart.ClampTo(text, innerW))
-	}
-	detail := m.dockerDetailLines(containers[sel], innerW)
-	fixed := 3 /*summary+controls+header*/ + 1 /*blank*/ + len(detail) + 2 /*separator+footer*/
-	if feedback != "" {
-		fixed++
-	}
-	rows := limit - fixed
-	if rows < 1 {
-		rows = 1
-	}
-	start := clamp(sel-rows/2, 0, max(len(containers)-rows, 0))
-	end := min(start+rows, len(containers))
-	controls, _ := m.dockerListControls(innerW, start, end-start, len(containers))
+	body := make([]string, 0, limit)
+	body = append(body, summary)
+	controls, _ := m.dockerListControls(innerW, rows.start, rows.end-rows.start, len(containers))
 	body = append(body, controls, chart.Dim.Render(chart.ClampTo(header, innerW)))
-	for i := start; i < end; i++ {
-		body = append(body, m.dockerRow(containers[i], i == sel, innerW, nameW))
+	for i := rows.start; i < rows.end; i++ {
+		body = append(body, m.dockerRow(containers[i], i == rows.selected, innerW, nameW))
 	}
 	body = append(body, "")
-	body = append(body, detail...)
-	if feedback != "" {
-		body = append(body, feedback)
+	if rows.selected >= 0 {
+		body = append(body, m.dockerDetailLines(containers[rows.selected], innerW)...)
+	} else {
+		body = append(body, chart.Dim.Render("未选择容器"))
 	}
-	action := "停止"
-	if c, ok := m.dockerSelected(); ok && !c.Running {
-		action = "启动"
+	if text, style := m.dockerActionFeedback(); text != "" {
+		body = append(body, style.Render(chart.ClampTo(text, innerW)))
 	}
-	body = append(body, chart.Dim.Render(strings.Repeat("─", innerW)), buttonLine(innerW,
-		[]string{"[" + action + "]", "[重启]", "[日志]"},
-		[]string{"[刷新]", "[关闭]"},
-	))
+	body = append(body, chart.Dim.Render(strings.Repeat("─", innerW)))
+	if rows.selected >= 0 {
+		action := "停止"
+		if !containers[rows.selected].Running {
+			action = "启动"
+		}
+		body = append(body, buttonLine(innerW,
+			[]string{"[" + action + "]", "[重启]", "[日志]"},
+			[]string{"[刷新]", "[关闭]"},
+		))
+	} else {
+		body = append(body, buttonLine(innerW, nil, []string{"[刷新]", "[关闭]"}))
+	}
 	if len(body) > limit {
 		body = body[:limit]
 	}
@@ -312,13 +309,21 @@ func (m Model) dockerLogEffectiveScroll() int {
 }
 
 func (m Model) dockerLogsBody(limit int) []string {
-	c, ok := m.dockerSelected()
-	if !ok {
-		return []string{chart.Dim.Render("没有可查看日志的容器"), "", chart.Dim.Render("点 [返回] 回到列表")}
-	}
 	state := m.monitor.DockerLogsState()
 	innerW := m.dockerModalWidth() - 4
-	header := fmt.Sprintf("日志 %s · %d 行", c.Name, len(state.Logs.Lines))
+	if state.ID == "" {
+		body := []string{
+			chart.Dim.Render("没有可查看日志的容器"),
+			"",
+			chart.Dim.Render(strings.Repeat("─", innerW)),
+			buttonLine(innerW, nil, []string{"[返回]", "[关闭]"}),
+		}
+		if len(body) > limit {
+			body = body[:limit]
+		}
+		return body
+	}
+	header := fmt.Sprintf("日志 %s · %d 行", m.dockerContainerName(state.ID), len(state.Logs.Lines))
 	if state.Logs.Truncated {
 		header += " · 已截断"
 	}
@@ -364,4 +369,16 @@ func (m Model) dockerLogsBody(limit int) []string {
 		body = body[:limit]
 	}
 	return body
+}
+
+func (m Model) dockerContainerName(id string) string {
+	for _, c := range m.monitor.DockerSnapshot().Containers {
+		if c.ID == id && c.Name != "" {
+			return c.Name
+		}
+	}
+	if id == "" {
+		return "未选择"
+	}
+	return shortID(id)
 }
