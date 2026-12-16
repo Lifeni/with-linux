@@ -103,7 +103,7 @@ dpkg-query -W -f='${Package} ${Version} ${Architecture} ${Status}\n' with-linux
 
 - 现行文档统一从 [`../README.md`](../README.md) 进入；新增文档必须从索引可达。
 - 根目录约定文件保持全大写；`docs/` 下新普通文档使用小写短横线。
-- 计划、调研和进度分别维护 `docs/work/plan.md`、`findings.md`、`progress.md`；历史正文里的 `PLAN.md` / `FINDINGS.md` / `PROGRESS.md` 是旧名称。
+- 现行计划、调研、进度和已知限制分别维护在 `docs/work/plan.md`、`findings.md`、`progress.md`、`known-issues.md`；截至 v0.6.0 的历史计划与逐里程碑记录归档在 `docs/archive/`，历史正文里的 `PLAN.md` / `PROGRESS.md` 指归档文件，`FINDINGS.md` 指 `docs/work/findings.md`。
 - `AGENTS.md` 目标不超过 24 KB、硬上限 32 KB；超出时把细节移入 `docs/product/` 或 `docs/agents/`，根文件只保留项目卡、常用命令、关键不变量和索引。
 - 文档中的命令、路径和配置必须真实存在；改名后检查全仓引用。
 

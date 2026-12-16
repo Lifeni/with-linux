@@ -19,6 +19,15 @@
 - 主界面每帧只生成一次面板内容，减少大终端和频繁刷新时的重复布局与渲染开销。
 - 两个 AI 用量提供商的错误文案、倒计时和快照状态收敛到共享 `internal/provider`，现有页面行为保持不变。
 
+### 文档
+
+- 补充项目卡、安全边界与开发验证流程，新增已知问题记录，将截至 v0.6.0 的计划和验证记录归档到 `docs/archive/`，并统一 `docs/` 普通文档为小写短横线命名。
+- 将完整项目章程与交互规格拆到 `docs/product/charter.md`，缩短根目录 `AGENTS.md`。
+
+### CI
+
+- 升级 GitHub Actions：`actions/checkout` 与 `actions/setup-go` 到 v7，GoReleaser Action 到 v7。
+
 ### Fixed
 
 - Docker 弹窗选中状态改用稳定容器 ID：后台刷新或切换排序后不再漂移；选中容器消失后清空选中且不自动回落到其他容器；启动、停止、重启与日志操作只对精确选中的容器生效，无选中时隐藏这些按钮。
@@ -247,7 +256,7 @@
 ### Changed
 
 - 左上角标题改为 `With Linux`；状态栏按键提示改大写（`Q` 退出、`R` 刷新）
-- `TASK_PLAN.md` 重命名为 `PLAN.md`；README 精简
+- `TASK_plan.md` 重命名为 `plan.md`；README 精简
 - Go 模块路径改为 `github.com/Lifeni/with-linux`
 
 ## [0.1.0] - 2026-09-25

@@ -1,7 +1,6 @@
-# with-linux 产品章程
+# 产品章程与交互规格（with-linux）
 
-> 本文件由原 `AGENTS.md` 拆分而来，保留已确认的产品定位、非目标、验收标准、界面规格与数据边界。
-> 工作流、常用命令和文档索引见仓库根目录 [`AGENTS.md`](../../AGENTS.md) 与 [`docs/README.md`](../README.md)。
+> 本文件由原 `AGENTS.md` 拆分而来，保留已确认的产品定位、非目标、验收标准、界面规格与数据边界。开始功能开发、范围扩张或视觉调整前先读本文件；项目卡、工作流、常用命令和文档索引见根目录 [`AGENTS.md`](../../AGENTS.md) 与 [`docs/README.md`](../README.md)。
 
 ## 1. 项目信息
 
@@ -16,7 +15,7 @@
 - **配置**：单个 JSON，`$XDG_CONFIG_HOME/with-linux/config.json`（默认 `~/.config/with-linux/config.json`），字段按提供商区分：`openCodeApiKey`（OpenCode Go 用量）与 `commandCodeApiKey`（Command Code）；另有两个 AI 展示开关 `showOpenCode` / `showCommandCode`（2026-10-06 追加），控制两个提供商的用量面板是否出现在系统状态页（**2026-10-11 语义随结构重构调整**：原「是否出现在顶栏」作废，字段名与 nil 推导规则不变）。2026-11-17 追加六个系统/服务面板开关 `showCPU` / `showMemory` / `showNetwork` / `showDisk` / `showDocker` / `showCaddy`：缺省（nil）表示显示，显式 `false` 才隐藏。2026-11-19 追加顶层 `layoutShares`：保存拖动后的面板轨道尺寸/比例，键是稳定的宽/窄屏分隔标识；启动时恢复，非法条目或与当前轨道数不匹配的记录忽略。系统状态采样间隔固定 1 秒，**不进配置**。
 - **配置迁移（2026-10-05）**：打开新版时把旧配置里通用的 `apiKey` 一次性改写为 `openCodeApiKey`，并删除旧字段（其他未知字段保留）；无该字段、文件缺失或 JSON 损坏时不做任何动作。
 - **配置错误语义（2026-09-28 修复）**：文件缺失表示「未配置 Key」；JSON 损坏与文件无法读取必须分别提示，不能伪装成未配置。损坏 JSON 被设置弹窗保存修复前，原文件自动备份为 `config.json.bak`（已有备份时递增为 `.bak.1` 等），不得静默覆盖。
-- **文档体系**：根目录 [`AGENTS.md`](../../AGENTS.md) 承载项目卡与工作流；本文件承载已确认的产品章程；现行文档统一从 [`docs/README.md`](../README.md) 进入；复杂流程继续用 `docs/work/plan.md` / `findings.md` / `progress.md` 三件套。
+- **文档体系**：根目录 [`AGENTS.md`](../../AGENTS.md) 承载项目卡与工作流；本文件承载已确认的产品章程；现行文档统一从 [`docs/README.md`](../README.md) 进入；现行计划、调研、进度与限制记录在 `docs/work/`，截至 v0.6.0 的完整计划与逐里程碑记录归档在 `docs/archive/`。
 
 ## 2. 项目章程（用户已确认，2026-09-25；追加见条目内标注）
 
@@ -161,5 +160,6 @@
 
 - 工作流、常用命令与文档索引：仓库根目录 [`AGENTS.md`](../../AGENTS.md)。
 - 开发、验证、打包与发布步骤：[`../development/workflow.md`](../development/workflow.md)。
-- 实施计划、调研结论与验证记录：`../work/plan.md`、`../work/findings.md`、`../work/progress.md`。
-- 历史正文中的 `PLAN.md` / `FINDINGS.md` / `PROGRESS.md` 分别指当前目录下的 `plan.md` / `findings.md` / `progress.md`。
+- 现行计划、调研、进度与已知限制：[`../work/plan.md`](../work/plan.md)、[`../work/findings.md`](../work/findings.md)、[`../work/progress.md`](../work/progress.md)、[`../work/known-issues.md`](../work/known-issues.md)。
+- 截至 v0.6.0 的历史计划与验证记录：[`../archive/README.md`](../archive/README.md)、[`../archive/plan.md`](../archive/plan.md)、[`../archive/progress.md`](../archive/progress.md)。
+- 历史正文中的 `PLAN.md` / `PROGRESS.md` 对应 `../archive/` 下的归档记录，`FINDINGS.md` 对应当前 `../work/findings.md`。
