@@ -168,6 +168,20 @@ func (c *Client) Snapshot(ctx context.Context) Snapshot {
 		ConfigPath: c.configPath,
 		Updated:    now,
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	type upstreamResult struct {
+		upstreams []Upstream
+		err       error
+	}
+	upstreamCh := make(chan upstreamResult, 1)
+	go func() {
+		var upstreams []Upstream
+		err := c.get(ctx, "/reverse_proxy/upstreams", &upstreams)
+		upstreamCh <- upstreamResult{upstreams: upstreams, err: err}
+	}()
+
 	var config any
 	if err := c.get(ctx, "/config/", &config); err != nil {
 		s.Err = err
@@ -177,13 +191,13 @@ func (c *Client) Snapshot(ctx context.Context) Snapshot {
 	s.Routes = countHandles(config)
 	s.Domains = collectDomains(config)
 
-	var upstreams []Upstream
-	if err := c.get(ctx, "/reverse_proxy/upstreams", &upstreams); err != nil {
-		s.UpstreamsErr = err
+	res := <-upstreamCh
+	if res.err != nil {
+		s.UpstreamsErr = res.err
 		return s
 	}
-	s.Upstreams = upstreams
-	for _, u := range upstreams {
+	s.Upstreams = res.upstreams
+	for _, u := range res.upstreams {
 		if u.Fails == 0 {
 			s.Healthy++
 		}

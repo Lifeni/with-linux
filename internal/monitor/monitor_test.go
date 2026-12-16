@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
 	"github.com/Lifeni/with-linux/internal/caddy"
@@ -383,6 +384,54 @@ func TestHiddenPanelsPausePolling(t *testing.T) {
 	m = m.SetPanelVisibility(vis)
 	if m.usage.Enabled() {
 		t.Fatal("再次隐藏 OpenCode 后轮询没有暂停")
+	}
+}
+
+func TestInitStartsDockerAndCaddyImmediately(t *testing.T) {
+	m := testModel(t, false, false)
+	msg := m.Init()()
+	batch, ok := msg.(tea.BatchMsg)
+	if !ok {
+		t.Fatalf("Init() = %T, want tea.BatchMsg", msg)
+	}
+	results := make(chan tea.Msg, len(batch))
+	for _, cmd := range batch {
+		go func(cmd tea.Cmd) { results <- cmd() }(cmd)
+	}
+	seen := make(map[string]bool)
+	timer := time.NewTimer(750 * time.Millisecond)
+	defer timer.Stop()
+	for len(seen) < 2 {
+		select {
+		case got := <-results:
+			switch got.(type) {
+			case dockerTickMsg:
+				seen["docker"] = true
+			case caddyTickMsg:
+				seen["caddy"] = true
+			}
+		case <-timer.C:
+			t.Fatalf("启动后未立即触发 Docker/Caddy 首轮刷新：%v", seen)
+		}
+	}
+}
+
+func TestHiddenServiceTicksDoNotStartFetch(t *testing.T) {
+	m := testModel(t, false, false)
+	m.docker = docker.NewCollector()
+	m.caddy = caddy.NewClient()
+	vis := m.PanelVisibility()
+	vis.Docker = false
+	vis.Caddy = false
+	m = m.SetPanelVisibility(vis)
+
+	m, _ = m.Update(dockerTickMsg(time.Now()))
+	if m.dockerFetch {
+		t.Fatal("隐藏 Docker 面板收到 tick 后仍发起了请求")
+	}
+	m, _ = m.Update(caddyTickMsg(time.Now()))
+	if m.caddyFetch {
+		t.Fatal("隐藏 Caddy 面板收到 tick 后仍发起了请求")
 	}
 }
 

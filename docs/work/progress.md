@@ -1623,3 +1623,20 @@ ok  	with-linux/internal/app	0.093s
 - 120×40 隔离 tmux socket ＋ 临时 `XDG_CONFIG_HOME` 对已安装 `/usr/bin/wl` 冒烟：主页、帮助、设置、Caddy 与 Docker 弹窗均可打开，各弹窗 `Esc` 可关闭，`q` 正常退出；未触碰真实配置。
 - 本机 `/var/run/docker.sock` 当前没有可达的 Docker 守护进程，真实 TTY 下 Docker 弹窗显示不可达态，无法实拍容器列表与日志；列表选择、滚动映射、误操作保护与日志 ID 绑定由假 Unix socket 单测在沙箱外完整覆盖。
 - 本次未 commit、未 push、未打 tag，未修改版本号。
+
+## 2026-12-16 · Docker/Caddy 首屏加载优化
+
+### 实现
+
+- 原因：`monitor.Init()` 原先用 2 秒和 5 秒的 `tea.Tick` 启动 Docker/Caddy 轮询，首轮请求必须等完整周期后才发出，主页面会长时间停在「正在加载…」；Caddy 快照还串行请求 `/config/` 与 `/reverse_proxy/upstreams`。
+- `monitor.Init()` 改为启动后立即发送 Docker/Caddy 首轮 tick，进入现有 `Update` 状态机；后续仍由 2 秒/5 秒轮询续期，同一时刻最多一个请求，隐藏面板继续暂停采集。
+- `caddy.Client.Snapshot` 并行读取配置与上游状态，并用可取消 ctx 在配置接口失败时取消上游请求；配置失败仍返回 `Reachable=false`、`Err` 且不设置 `UpstreamsErr`，配置成功但上游失败仍保留 `Reachable=true` 与 `UpstreamsErr`。
+
+### 验证
+
+- `gofmt -l .` 无输出；`go mod tidy -diff` 无差异；`go vet ./...` 与 `git diff --check` 通过。
+- `go test -count=1 ./...` 与 `go test -shuffle=on -count=1 ./...` 全部通过；新增回归覆盖启动后立即调度 Docker/Caddy 首轮 tick、隐藏服务面板收到 tick 不发起请求、Caddy 配置与上游请求并行发起。
+- `CGO_ENABLED=0` 的 `linux/amd64` 与 `linux/arm64` 构建通过，`file` 均报告 `statically linked`。
+- 构建并覆盖安装 `dist/with-linux_0.6.0_arm64.deb`：deb SHA-256 为 `40ea594209693be6fd3d04139f264cac98b3c5a55e679195727cd555cc7100a7`，`/usr/bin/wl` 与 `dist/pkg/wl-linux-arm64` 同为 `a2678c206242acd9f39db9dc76f4b7031d8c305f6765dd1f1063d8a2f893e4f9`；`dpkg-query` → `0.6.0 arm64 install ok installed`，`wl --version` → `wl 0.6.0`，`dpkg -V with-linux` 无差异。
+- 120×40 隔离 tmux socket ＋ 临时 `XDG_CONFIG_HOME` 真实 TTY：本机 Docker/Caddy 可达时，主页面两次测量分别在 164ms、215ms 内完成两张服务卡加载（旧逻辑的 Caddy 首轮请求不会早于 5 秒）；CPU/内存/网络/磁盘/Docker/Caddy 均已渲染，Docker/Caddy/设置/帮助弹窗可打开并由 `Esc` 关闭，`q` 正常退出。
+- 本次未操作任何容器，也未读取或输出真实配置；未 commit、未 push、未打 tag，未修改版本号。

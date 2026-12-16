@@ -11,6 +11,8 @@
 
 ### Changed
 
+- Docker/Caddy 首轮状态采集改为启动后立即执行，不再等待首个 2 秒/5 秒轮询周期；后续轮询间隔和隐藏面板暂停规则保持不变。
+- Caddy 状态刷新并行读取 `/config/` 与 `/reverse_proxy/upstreams`，配置接口失败时取消上游请求，保留原有可达性与错误语义。
 - Command Code 的 credits、subscriptions、summary 三个计费请求改为并行，单轮 whoami 与计费查询共享 20 秒总预算；弱网下不再依次等待三个请求超时。
 - 主界面每帧只生成一次面板内容，减少大终端和频繁刷新时的重复布局与渲染开销。
 - 两个 AI 用量提供商的错误文案、倒计时和快照状态收敛到共享 `internal/provider`，现有页面行为保持不变。

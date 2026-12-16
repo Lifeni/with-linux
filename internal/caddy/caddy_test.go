@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSnapshot(t *testing.T) {
@@ -74,6 +75,53 @@ func TestSnapshotErrors(t *testing.T) {
 	s = NewClientWithOptions(srv2.URL, "/tmp/fake", "caddy", srv2.Client(), nil).Snapshot(context.Background())
 	if !s.Reachable || s.UpstreamsErr == nil {
 		t.Fatalf("上游戏错误应保留 reachable：%+v", s)
+	}
+}
+
+func TestSnapshotFetchesConfigAndUpstreamsConcurrently(t *testing.T) {
+	started := make(chan string, 2)
+	release := make(chan struct{})
+	mux := http.NewServeMux()
+	block := func(name, body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			started <- name
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+			_, _ = w.Write([]byte(body))
+		}
+	}
+	mux.HandleFunc("/config/", block("config", `{"routes":[{"handle":[{"handler":"reverse_proxy"}]}]}`))
+	mux.HandleFunc("/reverse_proxy/upstreams", block("upstreams", `[{"address":"app:3000","num_requests":4,"fails":0}]`))
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	c := NewClientWithOptions(srv.URL, "/tmp/fake-Caddyfile", "caddy", srv.Client(), nil)
+	done := make(chan Snapshot, 1)
+	go func() { done <- c.Snapshot(context.Background()) }()
+
+	seen := make(map[string]bool)
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	for len(seen) < 2 {
+		select {
+		case name := <-started:
+			seen[name] = true
+		case <-timer.C:
+			close(release)
+			t.Fatalf("配置与上游请求应并行发起，只收到：%v", seen)
+		}
+	}
+	close(release)
+
+	s := <-done
+	if !s.Reachable || s.Err != nil || s.UpstreamsErr != nil {
+		t.Fatalf("snapshot = %+v", s)
+	}
+	if s.Routes != 1 || len(s.Upstreams) != 1 || s.Healthy != 1 || s.Requests != 4 {
+		t.Fatalf("snapshot = %+v", s)
 	}
 }
 

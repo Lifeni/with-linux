@@ -184,7 +184,7 @@ func NewWithServices(showOC, showCC bool, svc Services) Model {
 
 // Init 启动采样、两个用量子模型以及 Docker/Caddy 的轮询。
 func (m Model) Init() tea.Cmd {
-	cmds := []tea.Cmd{tickCmd(), dockerTickCmd(), caddyTickCmd()}
+	cmds := []tea.Cmd{tickCmd(), dockerInitialTickCmd(), caddyInitialTickCmd()}
 	if m.showOC {
 		cmds = append(cmds, m.usage.Init())
 	}
@@ -221,6 +221,14 @@ func dockerTickCmd() tea.Cmd {
 
 func caddyTickCmd() tea.Cmd {
 	return tea.Tick(CaddyInterval, func(t time.Time) tea.Msg { return caddyTickMsg(t) })
+}
+
+func dockerInitialTickCmd() tea.Cmd {
+	return func() tea.Msg { return dockerTickMsg(time.Now()) }
+}
+
+func caddyInitialTickCmd() tea.Cmd {
+	return func() tea.Msg { return caddyTickMsg(time.Now()) }
 }
 
 func (m Model) fetchDockerCmd() tea.Cmd {
