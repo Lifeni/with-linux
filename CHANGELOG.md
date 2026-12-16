@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-16
+
 ### Added
 
 - 新增 `SECURITY.md`：说明配置与 Key、系统/Docker/Caddy 权限、联网域名、支持版本和私密漏洞报告流程。
@@ -262,6 +264,7 @@
 - 配置：`$XDG_CONFIG_HOME/with-linux/config.json`（默认 `~/.config/with-linux/config.json`），`apiKey` 字段
 - 交付：单一可执行文件，全静态交叉编译 `linux/amd64` ＋ `linux/arm64`
 
+[0.6.1]: https://github.com/Lifeni/with-linux/releases/tag/v0.6.1
 [0.6.0]: https://github.com/Lifeni/with-linux/releases/tag/v0.6.0
 [0.5.5]: https://github.com/Lifeni/with-linux/releases/tag/v0.5.5
 [0.5.4]: https://github.com/Lifeni/with-linux/releases/tag/v0.5.4
