@@ -64,3 +64,13 @@
 - 构建并覆盖安装 `dist/with-linux_0.6.0_arm64.deb`：deb SHA-256 为 `40ea594209693be6fd3d04139f264cac98b3c5a55e679195727cd555cc7100a7`，`/usr/bin/wl` 与 `dist/pkg/wl-linux-arm64` 同为 `a2678c206242acd9f39db9dc76f4b7031d8c305f6765dd1f1063d8a2f893e4f9`；`dpkg-query` → `0.6.0 arm64 install ok installed`，`wl --version` → `wl 0.6.0`，`dpkg -V with-linux` 无差异。
 - 120×40 隔离 tmux socket ＋ 临时 `XDG_CONFIG_HOME` 真实 TTY：本机 Docker/Caddy 可达时，主页面两次测量分别在 164ms、215ms 内完成两张服务卡加载（旧逻辑的 Caddy 首轮请求不会早于 5 秒）；CPU/内存/网络/磁盘/Docker/Caddy 均已渲染，Docker/Caddy/设置/帮助弹窗可打开并由 `Esc` 关闭，`q` 正常退出。
 - 本次未操作任何容器，也未读取或输出真实配置；未 commit、未 push、未打 tag，未修改版本号。
+
+## 2026-12-16 · v0.6.1 正式发布
+
+- 版本按语义化版本从 `0.6.0` 升至 `0.6.1`；`VERSION`、`CHANGELOG.md`、`web/version.txt` 与 `web/index.html` 同步。
+- 合并远端文档归档与 GitHub Actions 升级后，发布提交链推送至 `e4d709e`（`merge: 合并远端文档与 CI 更新`）；main CI [49810459675](https://github.com/Lifeni/with-linux/actions/runs/49810459675) 成功。
+- 推送 annotated tag `v0.6.1`；Release workflow [49810781451](https://github.com/Lifeni/with-linux/actions/runs/49810781451) 成功；Release：https://github.com/Lifeni/with-linux/releases/tag/v0.6.1（`draft=false`、`prerelease=false`）。
+- 产物：amd64/arm64 的 tar.gz、deb、rpm 与 `checksums.txt` 共 7 个；全部下载并通过 `sha256sum -c checksums.txt`。官方 `with-linux_0.6.1_arm64.deb` 的 SHA-256 为 `23aa97972bf2ee9e5110cd44a55145a5d63c796f626977a1d7537654bca88ed4`，与 checksum 一致。
+- 用官方发布产物覆盖安装：`dpkg-query` → `0.6.1 arm64 install ok installed`，`wl --version` → `wl 0.6.1`，`dpkg -V with-linux` 无差异；`/usr/bin/wl` SHA-256 为 `56f55b378d38c42ead9dad59f1d09dae175f719785b7f35b48d045dcfc2596ff`。
+- 120×40 隔离 tmux socket ＋ 临时 `XDG_CONFIG_HOME` 对已安装官方 `/usr/bin/wl` 冒烟：主页正常渲染，Docker/Caddy 在 122ms 内离开加载态；帮助、设置、Docker 与 Caddy 弹窗均可打开并由 `Esc` 关闭，`q` 正常退出；未触碰真实配置。
+- 本机未运行 `go test -race`（受 39 位用户地址空间限制），由 main CI 的 amd64 runner 覆盖并通过。
